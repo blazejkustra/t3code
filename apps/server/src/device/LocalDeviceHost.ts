@@ -30,7 +30,7 @@ import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
-import { HttpClient } from "effect/http";
+import { HttpClient, HttpClientRequest } from "effect/http";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
@@ -38,6 +38,13 @@ import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import * as ServerConfig from "../config.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import { releaseAgentDeviceSession } from "./AgentDeviceTarget.ts";
+import {
+  ArgentServerFile,
+  argentClaimOutcome,
+  argentHomeDir,
+  argentServerFile,
+  decodeArgentServerStart,
+} from "./Argent.ts";
 import * as DeviceHost from "./DeviceHost.ts";
 import { makeDeviceHubOperations } from "./DeviceHubOperations.ts";
 import { deviceHubNodeArgs } from "./deviceHubNodeArgs.ts";
@@ -50,8 +57,11 @@ import {
   isDeviceHubInstalled,
   deviceToolVersions,
   AGENT_DEVICE_VERSION,
+  ARGENT_DEV_TARBALL_ENV,
   DEVICE_HUB_VERSION,
+  ensureArgent,
   installedAgentDeviceEntry,
+  installedArgentEntry,
 } from "./DeviceToolchain.ts";
 
 const HUB_READY_TIMEOUT_MS = 30_000;
@@ -78,6 +88,9 @@ const AgentDeviceDaemonFile = Schema.Struct({
   version: Schema.optional(Schema.String),
 });
 const decodeDaemonFile = Schema.decodeUnknownEffect(Schema.fromJsonString(AgentDeviceDaemonFile));
+const decodeArgentServerFile = Schema.decodeUnknownEffect(Schema.fromJsonString(ArgentServerFile));
+const encodeArgentServerFile = Schema.encodeUnknownEffect(Schema.fromJsonString(ArgentServerFile));
+const ARGENT_START_TIMEOUT_MS = 60_000;
 
 const decodeAgentDeviceFailure = Schema.decodeUnknownOption(
   Schema.fromJsonString(
@@ -106,6 +119,7 @@ interface HubProcess {
 interface RunningHost {
   readonly hub: HubProcess;
   readonly agentDevice: DeviceHost.AgentDeviceEndpoint | null;
+  readonly argent?: DeviceHost.AgentDeviceEndpoint;
   readonly helpers: DeviceHost.DeviceHostReady["helpers"];
 }
 
@@ -769,6 +783,144 @@ export const make = Effect.fn("LocalDeviceHost.make")(function* () {
     Effect.ignore,
   );
 
+  const argentHome = () => argentHomeDir(path, config.stateDir);
+  const argentRecordPath = () => argentServerFile(path, config.stateDir);
+  const argentEnvironment = currentHostEnvironment.pipe(
+    Effect.map((env): NodeJS.ProcessEnv => ({
+      ...env,
+      ARGENT_HOME_DIR: argentHome(),
+      ARGENT_DISABLE_UPDATE_CHECK: "1",
+      FORCE_COLOR: "0",
+      NO_COLOR: "1",
+    })),
+  );
+
+  const argentAnswersHealth = (endpoint: DeviceHost.AgentDeviceEndpoint) =>
+    HttpClient.withScope(httpClient)
+      .head(`${endpoint.baseUrl}/tools`, { headers: { authorization: `Bearer ${endpoint.token}` } })
+      .pipe(
+        Effect.flatMap((response) => response.arrayBuffer.pipe(Effect.as(response.status === 200))),
+        Effect.timeout(Duration.seconds(2)),
+        Effect.scoped,
+        Effect.orElseSucceed(() => false),
+      );
+
+  const claimArgentDevice =
+    (endpoint: DeviceHost.AgentDeviceEndpoint) => (session: string, deviceId: string) =>
+      HttpClientRequest.post(`${endpoint.baseUrl}/tools/claim-device`).pipe(
+        HttpClientRequest.bearerToken(endpoint.token),
+        HttpClientRequest.setHeader("x-argent-session", session),
+        HttpClientRequest.bodyJson({ udid: deviceId, hold: true }),
+        Effect.flatMap((request) => HttpClient.withScope(httpClient).execute(request)),
+        Effect.flatMap((response) =>
+          response.arrayBuffer.pipe(Effect.as(argentClaimOutcome(response.status))),
+        ),
+        Effect.timeout(Duration.seconds(15)),
+        Effect.scoped,
+        Effect.tap((outcome) =>
+          outcome === "failed"
+            ? Effect.logWarning("Could not claim the device for Argent", { deviceId })
+            : Effect.void,
+        ),
+        Effect.catch((cause) =>
+          Effect.logWarning("Could not claim the device for Argent", { deviceId, cause }).pipe(
+            Effect.as("failed" as const),
+          ),
+        ),
+      );
+
+  // The server may predate this process (an earlier server crashed or ran another pin), so
+  // stop it with the CLI that started it. Stopping it also ends every claim it held.
+  const stopArgentServer = Effect.gen(function* () {
+    const recorded = yield* fs
+      .readFileString(argentRecordPath())
+      .pipe(Effect.flatMap(decodeArgentServerFile), Effect.option);
+    if (Option.isNone(recorded)) return;
+    if (yield* fs.exists(recorded.value.entryPath)) {
+      const nodePath = yield* resolveNodeExecutable(
+        "Local device support",
+        yield* currentHostEnvironment,
+      ).pipe(Effect.provideService(HostProcess.Platform, hostPlatform));
+      yield* runner.run({
+        command: nodePath,
+        args: [recorded.value.entryPath, "server", "stop"],
+        env: yield* argentEnvironment,
+        timeout: Duration.seconds(15),
+        timeoutBehavior: "timedOutResult",
+      });
+    }
+    yield* fs.remove(argentRecordPath(), { force: true });
+  }).pipe(
+    Effect.provideService(FileSystem.FileSystem, fs),
+    Effect.provideService(Path.Path, path),
+    Effect.ignore,
+  );
+
+  const ensureArgentServer = Effect.fn("LocalDeviceHost.ensureArgentServer")(function* (
+    running: RunningHost,
+    onPhase: (phase: "installing" | "starting", detail?: string) => Effect.Effect<void>,
+  ): Effect.fn.Return<DeviceHost.AgentDeviceEndpoint, DeviceHost.DeviceHostError> {
+    const devTarball = environment[ARGENT_DEV_TARBALL_ENV] || undefined;
+    const failed = (step: string) => (cause: unknown) =>
+      new DeviceHost.DeviceHostError({ hostId, step, cause });
+    const installed = yield* installedArgentEntry(config.baseDir, devTarball).pipe(
+      Effect.provideService(FileSystem.FileSystem, fs),
+      Effect.provideService(Path.Path, path),
+    );
+    if (!installed) yield* onPhase("installing", "Installing Argent.");
+    const tool = yield* ensureArgent(config.baseDir, devTarball).pipe(
+      Effect.provideService(FileSystem.FileSystem, fs),
+      Effect.provideService(Path.Path, path),
+      Effect.provideService(ProcessRunner.ProcessRunner, runner),
+      Effect.mapError(failed("installing Argent")),
+    );
+    if (
+      running.argent?.entryPath === tool.entryPath &&
+      (yield* argentAnswersHealth(running.argent))
+    )
+      return running.argent;
+    yield* onPhase("starting");
+    yield* stopArgentServer;
+    yield* fs
+      .makeDirectory(argentHome(), { recursive: true, mode: 0o700 })
+      .pipe(Effect.mapError(failed("preparing Argent's home")));
+    const result = yield* runner
+      .run({
+        command: running.hub.nodePath,
+        args: [tool.entryPath, "server", "start", "--port", "0", "--detach", "--json", "--force"],
+        env: yield* argentEnvironment,
+        timeout: Duration.millis(ARGENT_START_TIMEOUT_MS),
+        timeoutBehavior: "timedOutResult",
+      })
+      .pipe(Effect.mapError(failed("starting Argent")));
+    const started = decodeArgentServerStart(result.stdout.trim().split("\n").at(-1) ?? "");
+    if (result.timedOut || result.code !== 0 || Option.isNone(started)) {
+      // The ready line carries the server's token, so only stderr goes into the error.
+      return yield* failed("starting Argent")(
+        new Error(`argent server start exited with ${result.code}: ${result.stderr.slice(-500)}`),
+      );
+    }
+    const endpoint: DeviceHost.AgentDeviceEndpoint = {
+      baseUrl: started.value.url,
+      token: started.value.token,
+      entryPath: tool.entryPath,
+      driver: "argent",
+    };
+    yield* encodeArgentServerFile({
+      url: endpoint.baseUrl,
+      token: endpoint.token,
+      entryPath: endpoint.entryPath,
+    }).pipe(
+      Effect.flatMap((contents) =>
+        writeFileStringAtomically({ filePath: argentRecordPath(), contents }),
+      ),
+      Effect.provideService(FileSystem.FileSystem, fs),
+      Effect.provideService(Path.Path, path),
+      Effect.mapError(failed("recording the Argent server")),
+    );
+    return endpoint;
+  });
+
   const ensureHubReady = Effect.fn("LocalDeviceHost.ensureHubReady")(function* (
     onPhase: (phase: "installing" | "starting", detail?: string) => Effect.Effect<void>,
   ): Effect.fn.Return<RunningHost, DeviceHost.DeviceHostError | NodeRuntimeUnavailableError> {
@@ -836,6 +988,7 @@ export const make = Effect.fn("LocalDeviceHost.make")(function* () {
       const next: RunningHost = {
         hub,
         agentDevice: running?.agentDevice ?? null,
+        ...(running?.argent ? { argent: running.argent } : {}),
         helpers: {
           serveSimAxSettings: axExists ? candidate.serveSimAxSettings : null,
           serveSimCli: cliExists ? candidate.serveSimCli : null,
@@ -852,7 +1005,10 @@ export const make = Effect.fn("LocalDeviceHost.make")(function* () {
   const ensureReady: DeviceHost.DeviceHost["Service"]["ensureReady"] = (onPhase) =>
     startLock.withPermits(1)(ensureHubReady(onPhase).pipe(Effect.map(toReady)));
 
-  const ensureAgentReady: DeviceHost.DeviceHost["Service"]["ensureAgentReady"] = (onPhase) =>
+  const ensureAgentReady: DeviceHost.DeviceHost["Service"]["ensureAgentReady"] = (
+    onPhase,
+    driver,
+  ) =>
     startLock.withPermits(1)(
       Effect.gen(function* (): Generator<
         Effect.Effect<
@@ -865,6 +1021,16 @@ export const make = Effect.fn("LocalDeviceHost.make")(function* () {
         DeviceHost.DeviceHostAgentReady
       > {
         const running = yield* ensureHubReady(onPhase);
+        if (driver === "argent") {
+          const argent = yield* ensureArgentServer(running, onPhase);
+          const next = { ...running, argent };
+          yield* Ref.set(runningRef, next);
+          return {
+            ...toReady(next),
+            agentDevice: argent,
+            claimAgentSession: claimArgentDevice(argent),
+          };
+        }
         if (running.agentDevice) {
           const agentDevice = yield* startAgentDeviceDaemon(
             running.agentDevice,
@@ -985,9 +1151,12 @@ export const make = Effect.fn("LocalDeviceHost.make")(function* () {
 
   const stopAgent: DeviceHost.DeviceHost["Service"]["stopAgent"] = startLock.withPermits(1)(
     Effect.gen(function* () {
-      yield* stopAgentDeviceDaemon;
+      yield* Effect.all([stopAgentDeviceDaemon, stopArgentServer], {
+        concurrency: "unbounded",
+        discard: true,
+      });
       yield* Ref.update(runningRef, (running) =>
-        running ? { ...running, agentDevice: null } : running,
+        running ? { hub: running.hub, helpers: running.helpers, agentDevice: null } : running,
       );
     }),
   );
@@ -1005,6 +1174,7 @@ export const make = Effect.fn("LocalDeviceHost.make")(function* () {
             Effect.andThen(fs.remove(hubStatePath(), { force: true }).pipe(Effect.ignore)),
           ),
           stopAgentDeviceDaemon,
+          stopArgentServer,
         ],
         { concurrency: "unbounded", discard: true },
       );

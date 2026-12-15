@@ -17563,6 +17563,18 @@
   "4674823505f89562": "Os agentes acessam servidores MCP HTTP pelo T3 Code, que faz o login neles e mantém o login fora da configuração do agente. Servidores conectados em outro lugar fazem login de novo aqui. Threads abertas mudam quando o agente reinicia.",
   "889c35cc22f62748": "Gateway MCP",
   "a9a30551ce8c448f": "Hosts de dispositivos Simlock",
+  "c508d418f41cd83d": "Driver de dispositivos Argent",
+  "0f2a71eb26c2f757": [
+    "Permite que os agentes controlem os simuladores, emuladores e telefones desta máquina com o",
+    " ",
+    {
+      "t": "a",
+      "i": 1,
+      "c": "Argent"
+    },
+    " ",
+    "em vez do agent-device, a partir do próximo dispositivo que abrirem. O T3 Code instala o Argent no primeiro uso."
+  ],
   "852caba091be79ab": "No Mac, clona novos worktrees a partir de um checkout em cache na pasta T3 home em vez de gravar cada arquivo. Usa o checkout normal do Git quando não consegue. Desativar exclui o cache.",
   "eaa192350a5a77de": "Checkout rápido de worktree",
   "c883c4e2a030429c": "As máquinas selecionadas usam modos diferentes de feedback dos agentes.",
@@ -21222,6 +21234,7 @@
   "68cb5aca87d53d1d": "beta mcp servidor gateway login entrar oauth token claude codex conector proxy",
   "6c09c8eca7fa5da8": "Hosts de dispositivos Simlock (alfa)",
   "f64cfb78d6194173": "beta alpha simlock callstack simulador emulador ios android pool lease gateway",
+  "a8f7266363879f73": "beta argent agent-device simulador emulador ios android telefone driver",
   "53893f6abff70b43": "beta rápido worktree checkout clonar apfs copy-on-write cache macos velocidade",
   "7980d0b2268783f3": "enviar áudio do microfone ditado destino fala voz stt transcrição ambiente máquina consentimento privacidade nuvem OpenAI Grok OpenRouter",
   "3645943f4c91d7ff": "microfone entrada áudio dispositivo ordem prioridade preferido",

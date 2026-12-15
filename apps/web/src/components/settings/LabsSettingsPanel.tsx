@@ -130,6 +130,7 @@ function LabsSettings() {
         <BackgroundCompactionRow />
         <McpGatewayRow />
         <SimlockHostsRow />
+        <ArgentDeviceDriverRow />
         <FastWorktreeCheckoutRow />
         <AgentFeedbackRow />
       </SettingsSection>
@@ -483,6 +484,45 @@ function SimlockHostsRow() {
             updateSettings({ simlockDeviceHostsEnabled: Boolean(checked) })
           }
           aria-label={gt`Simlock device hosts`}
+        />
+      }
+    />
+  );
+}
+
+function ArgentDeviceDriverRow() {
+  const searchableSetting = useSearchableSetting();
+  const settings = useScopedSettings();
+  const updateSettings = useUpdateScopedSettings();
+  const gt = useGT();
+  return (
+    <SettingsRow
+      serverScoped
+      {...searchableSetting("argent-device-driver")}
+      settingKeys={["deviceAgentDriver"]}
+      description={
+        <T>
+          Let agents drive this machine&apos;s simulators, emulators, and phones with{" "}
+          <a
+            href="https://argent.swmansion.com"
+            target="_blank"
+            rel="noreferrer"
+            className="underline underline-offset-2"
+          >
+            Argent
+          </a>{" "}
+          instead of agent-device, from the next device they open. T3 Code installs Argent on first
+          use.
+        </T>
+      }
+      control={
+        <ScopedSwitch
+          settingKeys={["deviceAgentDriver"]}
+          checked={settings.deviceAgentDriver === "argent"}
+          onCheckedChange={(checked) =>
+            updateSettings({ deviceAgentDriver: checked ? "argent" : "agent-device" })
+          }
+          aria-label={gt`Argent device driver`}
         />
       }
     />

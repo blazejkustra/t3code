@@ -682,6 +682,13 @@ const SETTINGS_SEARCH_ITEMS = [
     ],
   },
   {
+    id: "argent-device-driver",
+    title: msg("Argent device driver"),
+    to: "/settings/labs",
+    scope: "environment-defaults",
+    searchTerms: [msg("beta argent agent-device simulator emulator ios android phone driver")],
+  },
+  {
     id: "worktree-fast-checkout",
     title: msg("Fast worktree checkout"),
     to: "/settings/labs",

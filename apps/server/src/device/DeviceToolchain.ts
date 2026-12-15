@@ -17,6 +17,9 @@ const DEVICE_HUB_PACKAGE = "expo-device-hub";
 export const DEVICE_HUB_VERSION = DEVICE_TOOL_VERSIONS[DEVICE_HUB_PACKAGE];
 const AGENT_DEVICE_PACKAGE = "agent-device";
 export const AGENT_DEVICE_VERSION = DEVICE_TOOL_VERSIONS[AGENT_DEVICE_PACKAGE];
+const ARGENT_PACKAGE = "@swmansion/argent";
+/** Development only: installs Argent from this npm tarball instead of the pinned version. */
+export const ARGENT_DEV_TARBALL_ENV = "T3CODE_DEV_ARGENT_TARBALL";
 
 const INSTALL_TIMEOUT = Duration.minutes(10);
 const installLock = Semaphore.makeUnsafe(1);
@@ -54,6 +57,8 @@ interface ToolSpec {
   readonly name: string;
   readonly version: string;
   readonly entry: ReadonlyArray<string>;
+  /** What npm installs; defaults to the pinned `name@version`. */
+  readonly source?: string;
 }
 
 const HUB_SPEC: ToolSpec = {
@@ -67,6 +72,13 @@ const AGENT_DEVICE_SPEC: ToolSpec = {
   version: AGENT_DEVICE_VERSION,
   entry: ["bin", "agent-device.mjs"],
 };
+
+const argentSpec = (devTarball: string | undefined): ToolSpec => ({
+  name: ARGENT_PACKAGE,
+  version: devTarball ? "dev" : DEVICE_TOOL_VERSIONS[ARGENT_PACKAGE],
+  entry: ["dist", "cli.js"],
+  ...(devTarball ? { source: devTarball } : {}),
+});
 
 const toolPaths = (path: Path.Path, baseDir: string, spec: ToolSpec): DeviceToolPaths => {
   const installDir = path.join(baseDir, "tools", spec.name, spec.version);
@@ -132,7 +144,7 @@ const installTool = Effect.fn("DeviceToolchain.installTool")(function* (
       stagingDir,
       "--no-fund",
       "--no-audit",
-      `${spec.name}@${spec.version}`,
+      spec.source ?? `${spec.name}@${spec.version}`,
     ];
     const result = yield* runner
       .run({ command: "npm", args: installArgs, timeout: INSTALL_TIMEOUT })
@@ -208,6 +220,27 @@ export const ensureDeviceHub = (baseDir: string) =>
 
 export const ensureAgentDevice = (baseDir: string) =>
   ensureTool(baseDir, AGENT_DEVICE_SPEC, (paths) => paths.agentDevice);
+
+export const ensureArgent = Effect.fn("DeviceToolchain.ensureArgent")(function* (
+  baseDir: string,
+  devTarball: string | undefined,
+) {
+  const path = yield* Path.Path;
+  const spec = argentSpec(devTarball);
+  return yield* installLock.withPermit(installTool(spec, toolPaths(path, baseDir, spec)));
+});
+
+/** Entry of the installed Argent CLI, or null; never installs. */
+export const installedArgentEntry = Effect.fn("DeviceToolchain.installedArgentEntry")(function* (
+  baseDir: string,
+  devTarball: string | undefined,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const spec = argentSpec(devTarball);
+  const paths = toolPaths(path, baseDir, spec);
+  return (yield* isInstalled(fs, paths, spec.version)) ? paths.entryPath : null;
+});
 
 const isToolInstalled = Effect.fn("DeviceToolchain.isToolInstalled")(function* (
   baseDir: string,

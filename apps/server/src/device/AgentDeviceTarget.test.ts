@@ -2,6 +2,7 @@
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { describe, expect, it } from "@effect/vitest";
 import * as NodeChildProcess from "node:child_process";
+import * as NodeHttp from "node:http";
 import * as NodeNet from "node:net";
 import * as NodeUtil from "node:util";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
@@ -16,6 +17,7 @@ import {
   ensureAgentDeviceShim,
   pruneAgentDeviceLaunchers,
 } from "./AgentDeviceShim.ts";
+import { argentServerFile, bindArgentLauncher } from "./Argent.ts";
 import {
   agentDeviceConfigPath,
   agentDeviceSession,
@@ -30,6 +32,21 @@ const listeningPort = Effect.acquireRelease(
     () =>
       new Promise<NodeNet.Server>((resolve) => {
         const server = NodeNet.createServer((socket) => socket.destroy());
+        server.listen(0, "127.0.0.1", () => resolve(server));
+      }),
+  ),
+  (server) => Effect.promise(() => new Promise<void>((resolve) => server.close(() => resolve()))),
+).pipe(Effect.map((server) => (server.address() as NodeNet.AddressInfo).port));
+
+/** An Argent tool server that answers T3 Code's reachability check only for the token "secret". */
+const argentServer = Effect.acquireRelease(
+  Effect.promise(
+    () =>
+      new Promise<NodeHttp.Server>((resolve) => {
+        const server = NodeHttp.createServer((request, response) => {
+          response.statusCode = request.headers.authorization === "Bearer secret" ? 200 : 401;
+          response.end();
+        });
         server.listen(0, "127.0.0.1", () => resolve(server));
       }),
   ),
@@ -171,6 +188,71 @@ exec '${process.execPath.replaceAll("'", "'\"'\"'")}' "$@"
       yield* fs.remove(entryPath);
       yield* Effect.promise(() =>
         expect(launch(bound, ["snapshot"])).rejects.toThrow("Call device_open again"),
+      );
+    }).pipe(
+      Effect.scoped,
+      Effect.provideService(HostProcess.IsExecutable, false),
+      Effect.provideService(HostProcess.ExecutablePath, process.execPath),
+      Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+    ),
+  );
+
+  it.effect("binds an Argent launcher to T3 Code's server, its session, and its device", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const dir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-argent-bound-" });
+      const entryPath = path.join(dir, "cli.mjs");
+      yield* fs.writeFileString(
+        entryPath,
+        `const e = process.env; console.log(JSON.stringify({ args: process.argv.slice(2), url: e.ARGENT_TOOLS_URL, token: e.ARGENT_AUTH_TOKEN, session: e.ARGENT_SESSION, udid: e.ARGENT_UDID }));`,
+      );
+      const port = yield* argentServer;
+      const serverFile = argentServerFile(path, dir);
+      const writeServer = (token: string) =>
+        fs
+          .makeDirectory(path.dirname(serverFile), { recursive: true })
+          .pipe(
+            Effect.andThen(
+              fs.writeFileString(
+                serverFile,
+                JSON.stringify({ url: `http://127.0.0.1:${port}`, token, entryPath }),
+              ),
+            ),
+          );
+      yield* writeServer("secret");
+      const command = yield* bindArgentLauncher({
+        entryPath,
+        stateDir: dir,
+        session: "t3-a",
+        udid: "UDID-1",
+      });
+      const launch = (args: ReadonlyArray<string>) =>
+        exec(process.execPath, [path.join(path.dirname(command), "argent-launcher.mjs"), ...args]);
+      const result = JSON.parse((yield* Effect.promise(() => launch(["describe"]))).stdout);
+      expect(result).toEqual({
+        args: ["run", "describe"],
+        url: `http://127.0.0.1:${port}`,
+        token: "secret",
+        session: "t3-a",
+        udid: "UDID-1",
+      });
+      expect(JSON.parse((yield* Effect.promise(() => launch(["--help"]))).stdout).args).toEqual([
+        "tools",
+      ]);
+      yield* Effect.promise(() =>
+        expect(launch(["server", "start"])).rejects.toThrow(
+          "is not available through this command",
+        ),
+      );
+      // A server that does not accept T3 Code's token, such as another process on a reused port.
+      yield* writeServer("stale");
+      yield* Effect.promise(() =>
+        expect(launch(["describe"])).rejects.toThrow("Call device_open again to restart it"),
+      );
+      yield* fs.remove(serverFile);
+      yield* Effect.promise(() =>
+        expect(launch(["describe"])).rejects.toThrow("Call device_open again to start it"),
       );
     }).pipe(
       Effect.scoped,

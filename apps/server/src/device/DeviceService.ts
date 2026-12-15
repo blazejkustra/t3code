@@ -38,10 +38,13 @@ import * as FileSystem from "effect/FileSystem";
 import { resolveNodeExecutable, nodeRuntimeUnavailableMessage } from "@t3tools/shared/nodeRuntime";
 import * as Path from "effect/Path";
 import {
+  ARGENT_DEV_TARBALL_ENV,
   DeviceToolchainInstallError,
   ensureAgentDevice,
+  ensureArgent,
   ensureDeviceHub,
 } from "./DeviceToolchain.ts";
+import { type ArgentClaimOutcome, bindArgentLauncher, isArgentLauncher } from "./Argent.ts";
 import {
   agentDeviceCloseOutcome,
   bindAgentDeviceLauncher,
@@ -148,10 +151,7 @@ export interface DeviceReadiness extends DeviceHost.DeviceHostReady {
   readonly hostId: DeviceHostId;
 }
 
-export interface DeviceAgentReadiness extends DeviceReadiness {
-  /** Null when each device has its own daemon; see `DeviceOperations.agentEndpoint`. */
-  readonly agentDevice: DeviceHost.AgentDeviceEndpoint | null;
-}
+export type DeviceAgentReadiness = DeviceReadiness & DeviceHost.DeviceHostAgentReady;
 
 const DeviceHostName = Schema.Struct({ id: DeviceHostId, label: Schema.optional(Schema.String) });
 const hostName = (host: typeof DeviceHostName.Type) => host.label ?? `host ${host.id}`;
@@ -216,6 +216,8 @@ export class DeviceService extends Context.Service<
         readonly session: string;
         readonly args: ReadonlyArray<string>;
         readonly installDirectory?: string | undefined;
+        /** Argent drives the device; `args` is empty and the launcher binds the session. */
+        readonly driver?: "argent";
       },
       DeviceError
     >;
@@ -228,7 +230,17 @@ export class DeviceService extends Context.Service<
       readonly hostId: DeviceHostId;
       readonly deviceId: DeviceId;
       readonly targetArgs: ReadonlyArray<string>;
+      readonly driver?: "argent" | undefined;
     }) => Effect.Effect<Option.Option<string>, DeviceError>;
+    /**
+     * Holds the device for the session behind a bound Argent launcher until it closes.
+     * Null when the session has no Argent launcher.
+     */
+    readonly agentClaim: (input: {
+      readonly threadId: ThreadId;
+      readonly hostId: DeviceHostId;
+      readonly deviceId: DeviceId;
+    }) => Effect.Effect<ArgentClaimOutcome | null>;
     readonly state: Effect.Effect<DeviceServiceState>;
     readonly subscribe: Effect.Effect<PubSub.Subscription<DeviceServiceState>, never, Scope.Scope>;
     readonly configure: (
@@ -321,6 +333,7 @@ export interface AgentDeviceLaunchers {
   readonly bind: (input: {
     readonly session: string;
     readonly targetArgs: ReadonlyArray<string>;
+    readonly driver?: "argent" | undefined;
   }) => Effect.Effect<string, DeviceError>;
   /** Removes every launcher whose session is not in `live`. */
   readonly prune: (live: ReadonlySet<string>) => Effect.Effect<void>;
@@ -360,6 +373,7 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
       enabled: value.enableDeviceSupport,
       agentAccessEnabled: value.enableAgentDeviceAccess,
       onboardingCompleted: value.deviceOnboardingCompleted,
+      agentDriver: value.deviceAgentDriver,
     })),
     Effect.mapError(
       (cause) =>
@@ -607,8 +621,9 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
       if (summary.kind === "local" && !summary.platforms.some((platform) => platform.available))
         return null;
       const ready = yield* host
-        .ensureAgentReady((phase, detail) =>
-          setHostStatus(host.id, { status: phase, detail }).pipe(Effect.asVoid),
+        .ensureAgentReady(
+          (phase, detail) => setHostStatus(host.id, { status: phase, detail }).pipe(Effect.asVoid),
+          deviceSettings.agentDriver,
         )
         .pipe(
           Effect.tapError((error) =>
@@ -1428,6 +1443,15 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
             reason:
               "Agent device access requires enabled device support, agent access, and an available simulator platform on this host.",
           });
+        if (ready.agentDevice?.driver === "argent")
+          return {
+            agentDeviceId: input.deviceId,
+            session: yield* agentDeviceSession(input.threadId, input.hostId, input.deviceId).pipe(
+              Effect.provideService(Digest.Digest, digest),
+            ),
+            args: [],
+            driver: "argent" as const,
+          };
         const { configPath, agentDeviceId, boundSession, installDirectory } =
           yield* lifecycleLock.withPermit(
             Effect.gen(function* () {
@@ -1476,6 +1500,7 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
       }),
       agentLauncher: Effect.fn("DeviceService.agentLauncher")(function* ({
         targetArgs,
+        driver,
         ...target
       }) {
         if (!launchers)
@@ -1500,10 +1525,28 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
               )
             )
               return Option.none();
-            const launcher = yield* launchers.bind({ session, targetArgs });
+            const launcher = yield* launchers.bind({ session, targetArgs, driver });
             boundLaunchers.set(session, launcher);
             return Option.some(launcher);
           }),
+        );
+      }),
+      agentClaim: Effect.fn("DeviceService.agentClaim")(function* (target) {
+        const ready = yield* agentReadinessIfSupported(target.hostId).pipe(
+          Effect.orElseSucceed(() => null),
+        );
+        const claim = ready?.claimAgentSession;
+        if (!claim) return null;
+        const session = yield* agentDeviceSession(
+          target.threadId,
+          target.hostId,
+          target.deviceId,
+        ).pipe(Effect.provideService(Digest.Digest, digest));
+        // Under the launcher lock, so a session that retires meanwhile cannot keep a claim.
+        return yield* launcherLock.withPermit(
+          Effect.suspend(() =>
+            boundLaunchers.has(session) ? claim(session, target.deviceId) : Effect.succeed(null),
+          ),
         );
       }),
       state: SynchronizedRef.get(stateRef).pipe(Effect.map(({ state }) => state)),
@@ -1560,6 +1603,11 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
     }),
   };
 });
+
+const flagValue = (args: ReadonlyArray<string>, flag: string) => {
+  const index = args.indexOf(flag);
+  return index < 0 ? undefined : args[index + 1];
+};
 
 /** @public */
 /** @public */
@@ -1622,9 +1670,95 @@ export const make = Effect.gen(function* () {
           }),
     ),
   );
+  const environment = yield* HostProcess.Environment;
+  const argentCli = resolveNodeExecutable("Device automation").pipe(
+    Effect.andThen(ensureArgent(config.baseDir, environment[ARGENT_DEV_TARBALL_ENV] || undefined)),
+    Effect.provideService(FileSystem.FileSystem, fs),
+    Effect.provideService(Path.Path, path),
+    Effect.provideService(ProcessRunner.ProcessRunner, runner),
+    Effect.map((tool) => tool.entryPath),
+    Effect.mapError((error) =>
+      error._tag === "NodeRuntimeUnavailableError"
+        ? new DeviceHostUnavailableError({
+            hostId: LOCAL_DEVICE_HOST_ID,
+            hostLabel: LOCAL_DEVICE_HOST_LABEL,
+            reason: nodeRuntimeUnavailableMessage("Device automation"),
+            cause: error,
+          })
+        : new DeviceOperationError({
+            operation: "install Argent",
+            reason: "command_failed",
+            cause: error,
+          }),
+    ),
+  );
+  const runLauncher = (launcher: string, args: ReadonlyArray<string>) =>
+    resolveNodeExecutable("Device automation").pipe(
+      Effect.flatMap((node) =>
+        runner.run({
+          command: node,
+          args: [path.join(path.dirname(launcher), "argent-launcher.mjs"), ...args],
+          env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" },
+          timeout: "15 seconds",
+          timeoutBehavior: "timedOutResult",
+        }),
+      ),
+      Effect.provideService(FileSystem.FileSystem, fs),
+      Effect.provideService(Path.Path, path),
+    );
+  const releaseArgent = (launcher: string) =>
+    runLauncher(launcher, ["release-device"]).pipe(
+      Effect.flatMap((result) =>
+        result.code === 0 && !result.timedOut
+          ? Effect.void
+          : Effect.logWarning("Could not release the Argent device claim", {
+              launcher,
+              stderr: result.stderr.slice(-500),
+            }),
+      ),
+      Effect.tapError((cause) =>
+        Effect.logWarning("Could not release the Argent device claim", { launcher, cause }),
+      ),
+      Effect.ignore,
+    );
+  const releaseAgentDevice = (launcher: string) =>
+    resolveNodeExecutable("Device automation").pipe(
+      Effect.flatMap((node) =>
+        runner.run({
+          command: node,
+          args: [path.join(path.dirname(launcher), "agent-device-launcher.mjs"), "close"],
+          env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" },
+          timeout: "15 seconds",
+          timeoutBehavior: "timedOutResult",
+        }),
+      ),
+      Effect.provideService(FileSystem.FileSystem, fs),
+      Effect.provideService(Path.Path, path),
+      Effect.flatMap((result) => {
+        const outcome = agentDeviceCloseOutcome(result);
+        return outcome === "failed" || outcome === "timed-out"
+          ? Effect.logWarning("Could not end the agent-device session", {
+              launcher,
+              outcome,
+              stderr: result.stderr.slice(-500),
+            })
+          : Effect.void;
+      }),
+      Effect.tapError((cause) =>
+        Effect.logWarning("Could not end the agent-device session", { launcher, cause }),
+      ),
+      Effect.ignore,
+    );
   const launchers: AgentDeviceLaunchers = {
     bind: Effect.fn("DeviceService.bindLauncher")(
       function* (input) {
+        if (input.driver === "argent")
+          return yield* bindArgentLauncher({
+            entryPath: yield* argentCli,
+            stateDir: config.stateDir,
+            session: input.session,
+            udid: flagValue(input.targetArgs, "--udid") ?? "",
+          });
         const entryPath = yield* agentCli;
         // The unbound launcher stays current for agents that still call it with flags.
         yield* ensureAgentDeviceShim({ entryPath, stateDir: config.stateDir });
@@ -1661,33 +1795,7 @@ export const make = Effect.gen(function* () {
     // Best effort: an unreachable host fails fast in the launcher's connection check, and the
     // launcher goes either way. Only a failed or timed-out close can leave the device claimed.
     release: (launcher) =>
-      resolveNodeExecutable("Device automation").pipe(
-        Effect.flatMap((node) =>
-          runner.run({
-            command: node,
-            args: [path.join(path.dirname(launcher), "agent-device-launcher.mjs"), "close"],
-            env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" },
-            timeout: "15 seconds",
-            timeoutBehavior: "timedOutResult",
-          }),
-        ),
-        Effect.provideService(FileSystem.FileSystem, fs),
-        Effect.provideService(Path.Path, path),
-        Effect.flatMap((result) => {
-          const outcome = agentDeviceCloseOutcome(result);
-          return outcome === "failed" || outcome === "timed-out"
-            ? Effect.logWarning("Could not end the agent-device session", {
-                launcher,
-                outcome,
-                stderr: result.stderr.slice(-500),
-              })
-            : Effect.void;
-        }),
-        Effect.tapError((cause) =>
-          Effect.logWarning("Could not end the agent-device session", { launcher, cause }),
-        ),
-        Effect.ignore,
-      ),
+      isArgentLauncher(path, launcher) ? releaseArgent(launcher) : releaseAgentDevice(launcher),
   };
   const probeContext =
     yield* Effect.context<Effect.Services<ReturnType<typeof SshDeviceHost.probe>>>();

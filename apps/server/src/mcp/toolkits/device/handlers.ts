@@ -15,6 +15,7 @@ import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2Pe
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import type { ArgentClaimOutcome } from "../../../device/Argent.ts";
 import * as DeviceService from "../../../device/DeviceService.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
 import { threadWorkspaceRoot } from "../../../project/threadWorkspaceRoot.ts";
@@ -91,14 +92,57 @@ function agentDeviceQuickStart(
     `  ${run("record start --scope device /tmp/run.mp4")}  # then record stop`,
     `  ${run("install <app> <path-to-.app-or-.apk>")}`,
     `Prefer snapshot refs over coordinates. Run ${executable} help <command> for flags and ${executable} help workflow for guides.`,
-    "Do not use simctl, idb, adb or ssh for those actions. They stay fine for builds, installs, code sync, Metro, port forwards, logs, test runners and what this command cannot do; come back to it for every UI action and screenshot so the user can watch.",
-    "Each device_open returns its own command; opening another device does not retarget this one.",
-    ...(target === ""
+    DIRECT_TOOLS_NOTE,
+    OWN_COMMAND_NOTE,
+    ...(target === "" ? [BOUND_COMMAND_NOTE] : []),
+    platformNotes,
+  ].join("\n");
+}
+
+const DIRECT_TOOLS_NOTE =
+  "Do not use simctl, idb, adb or ssh for those actions. They stay fine for builds, installs, code sync, Metro, port forwards, logs, test runners and what this command cannot do; come back to it for every UI action and screenshot so the user can watch.";
+const OWN_COMMAND_NOTE =
+  "Each device_open returns its own command; opening another device does not retarget this one.";
+const BOUND_COMMAND_NOTE =
+  "The command is removed when the device closes or T3 Code restarts. If it is missing, call device_open again.";
+
+function argentQuickStart(
+  device: DeviceSummary,
+  command: string,
+  claim: ArgentClaimOutcome | null,
+  platform: NodeJS.Platform,
+): string {
+  const run = (args: string) => `  ${commandWord(command, platform)} ${args}`;
+  return [
+    `The user is watching ${device.name} (${device.version}) in the Device panel.`,
+    `Drive it with ${commandWord(command, platform)}, Argent's CLI bound to this device and session, so it needs no --udid. Use this exact path; login shells may reset PATH.`,
+    ...(claim === "in-use"
       ? [
-          "The command is removed when the device closes or T3 Code restarts. If it is missing, call device_open again.",
+          `Another thread holds this device. Run ${commandWord(command, platform)} claim-device --hold --waitSeconds 240 to wait until it is free, or open another device from device_list.`,
         ]
       : []),
-    platformNotes,
+    "Every app launch, deep link, tap, text entry, alert, setting, screenshot and recording on this device goes through it. Use device_screenshot just to look.",
+    run("list-apps"),
+    run("launch-app --bundleId <bundle-or-package-id>  # restart-app relaunches it"),
+    run("open-url --url <deep-link-url>"),
+    run("describe  # element tree; a line starting [eN] has ref eN"),
+    run("gesture-tap --ref e3 --diff  # --diff prints what changed on screen"),
+    run('fill --ref e5 --text "text"'),
+    run("alert --action accept"),
+    run("settings-permissions --action grant --permission camera --bundleId <id>"),
+    run("screenshot"),
+    run("screen-recording-start  # then screen-recording-stop"),
+    run("reinstall-app --bundleId <id> --appPath <path-to-.app-or-.apk>  # uninstall-app removes"),
+    run("device-logs-start --grep <process>  # then device-logs"),
+    ...(device.platform === "ios" && !device.physical
+      ? [
+          `System alerts need Argent's accessibility setup, which it applies when it boots the simulator. If describe says it could not verify pre-boot accessibility settings, run ${commandWord(command, platform)} boot-device --udid ${device.id} --force once; it restarts the simulator.`,
+        ]
+      : []),
+    `Prefer refs over coordinates. Refs go stale when the screen changes: run describe again. Run ${commandWord(command, platform)} <tool> --help for flags, and tools to list every tool, such as system-settings, keyboard, gesture-swipe and button.`,
+    DIRECT_TOOLS_NOTE,
+    OWN_COMMAND_NOTE,
+    BOUND_COMMAND_NOTE,
   ].join("\n");
 }
 
@@ -375,13 +419,20 @@ const handlers = {
       const holders = yield* settleClaims(opened);
       const agent = yield* devices.agentTarget(opened);
       const hostKind = after.hosts.find((host) => host.id === device.hostId)?.kind;
-      const targetArgs = [
-        ...(agent.agentDeviceId === null
-          ? []
-          : agentDeviceTargetArgs({ ...device, id: agent.agentDeviceId })),
-        ...agent.args,
-      ];
-      const launcher = yield* devices.agentLauncher({ ...opened, targetArgs });
+      const targetArgs =
+        agent.driver === "argent"
+          ? ["--udid", agent.agentDeviceId ?? device.id]
+          : [
+              ...(agent.agentDeviceId === null
+                ? []
+                : agentDeviceTargetArgs({ ...device, id: agent.agentDeviceId })),
+              ...agent.args,
+            ];
+      const launcher = yield* devices.agentLauncher({
+        ...opened,
+        targetArgs,
+        driver: agent.driver,
+      });
       if (Option.isNone(launcher)) {
         return yield* new DeviceToolUnavailableError({
           reason:
@@ -389,6 +440,8 @@ const handlers = {
         });
       }
       const command = launcher.value;
+      const claim = agent.driver === "argent" ? yield* devices.agentClaim(opened) : null;
+      const platform = yield* HostProcess.Platform;
       return {
         device,
         agentDevice: { command, targetArgs, session: agent.session },
@@ -400,20 +453,24 @@ const handlers = {
                   : `Threads ${holders.join(", ")} also have this device open and may be driving it. If a command fails with DEVICE_IN_USE, open another device from device_list or wait for those threads.`,
               ]
             : []),
-          agentDeviceQuickStart(
-            device,
-            [],
-            command,
-            hostKind === "simlock"
-              ? {
-                  kind: "simlock",
-                  ...(agent.installDirectory ? { installDirectory: agent.installDirectory } : {}),
-                }
-              : hostKind === "eas"
-                ? { kind: "eas" }
-                : undefined,
-            yield* HostProcess.Platform,
-          ),
+          agent.driver === "argent"
+            ? argentQuickStart(device, command, claim, platform)
+            : agentDeviceQuickStart(
+                device,
+                [],
+                command,
+                hostKind === "simlock"
+                  ? {
+                      kind: "simlock",
+                      ...(agent.installDirectory
+                        ? { installDirectory: agent.installDirectory }
+                        : {}),
+                    }
+                  : hostKind === "eas"
+                    ? { kind: "eas" }
+                    : undefined,
+                platform,
+              ),
         ].join("\n"),
       };
     }).pipe(Effect.mapError(toolError)),

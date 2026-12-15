@@ -2185,3 +2185,123 @@ describe("Android boot and stream readiness", () => {
     }),
   );
 });
+
+describe("Argent driver", () => {
+  it.effect(
+    "holds the device only for a session with a bound launcher and releases it on close",
+    () =>
+      Effect.gen(function* () {
+        const threadId = ThreadId.make("thread-argent");
+        const deviceId = DeviceId.make("ARGENT-UDID");
+        const drivers: Array<string | undefined> = [];
+        const claims: Array<[string, string]> = [];
+        const bound: Array<string | undefined> = [];
+        const released: Array<string> = [];
+        const ready: DeviceHost.DeviceHostReady = {
+          nodePath: process.execPath,
+          hub: { origin: "http://device.test" },
+          devices: {
+            list: Effect.succeed({
+              devices: [
+                {
+                  id: deviceId,
+                  name: "iPhone",
+                  platform: "ios" as const,
+                  version: "test",
+                  booted: true,
+                  physical: false,
+                },
+              ],
+              detail: undefined,
+            }),
+            boot: (device) => Effect.succeed(device.id),
+            attach: () => Effect.void,
+            shutdown: () => Effect.void,
+            screenshot: () => Effect.succeed(new Uint8Array()),
+          },
+          run: () => Effect.succeed({ code: 0, stdout: "", stderr: "" }),
+          helpers: { serveSimAxSettings: null, serveSimCli: null },
+        };
+        const host: DeviceHost.DeviceHost["Service"] = {
+          id: LOCAL_DEVICE_HOST_ID,
+          label: "This machine",
+          summary: Effect.succeed({
+            id: LOCAL_DEVICE_HOST_ID,
+            kind: "local",
+            label: "This machine",
+            platforms: [{ platform: "ios", available: true }],
+            hubInstalled: true,
+            agentDeviceInstalled: false,
+          }),
+          platformAvailability: (platform) => Effect.succeed({ platform, available: true }),
+          ensureReady: () => Effect.succeed(ready),
+          ensureAgentReady: (_onPhase, driver) =>
+            Effect.sync(() => {
+              drivers.push(driver);
+              return {
+                ...ready,
+                agentDevice: {
+                  baseUrl: "http://argent.test",
+                  token: "test",
+                  entryPath: "/argent/cli.js",
+                  driver: "argent" as const,
+                },
+                claimAgentSession: (session: string, device: string) =>
+                  Effect.sync(() => {
+                    claims.push([session, device]);
+                    return "held" as const;
+                  }),
+              };
+            }),
+          current: Effect.succeed(ready),
+          stopAgent: Effect.void,
+          stop: Effect.void,
+        };
+        const service = yield* DeviceService.makeWithHosts(
+          new Map([[host.id, host]]),
+          undefined,
+          undefined,
+          undefined,
+          {
+            bind: ({ session, driver }) =>
+              Effect.sync(() => {
+                bound.push(driver);
+                return `/targets/${session}/argent`;
+              }),
+            prune: () => Effect.void,
+            release: (launcher) =>
+              Effect.sync(() => {
+                released.push(launcher);
+              }),
+          },
+        ).pipe(Effect.provide(NodeCrypto.layer));
+        const target = { threadId, hostId: LOCAL_DEVICE_HOST_ID, deviceId };
+        yield* service.open({ threadId, deviceId, platform: "ios" });
+        const agent = yield* service.agentTarget(target);
+        expect(agent).toMatchObject({ driver: "argent", args: [], agentDeviceId: deviceId });
+        expect(drivers).toEqual(["argent"]);
+        // No launcher means no session that could release a claim.
+        expect(yield* service.agentClaim(target)).toBeNull();
+        expect(claims).toEqual([]);
+        yield* service.agentLauncher({
+          ...target,
+          targetArgs: ["--udid", deviceId],
+          driver: "argent",
+        });
+        expect(bound).toEqual(["argent"]);
+        expect(yield* service.agentClaim(target)).toBe("held");
+        expect(claims).toEqual([[agent.session, deviceId]]);
+        yield* service.close({ threadId, deviceId });
+        expect(released).toEqual([`/targets/${agent.session}/argent`]);
+      }).pipe(
+        Effect.provide(
+          ServerSettings.layerTest({
+            enableDeviceSupport: true,
+            enableAgentDeviceAccess: true,
+            deviceAgentDriver: "argent",
+          }),
+        ),
+        Effect.scoped,
+      ),
+  );
+});

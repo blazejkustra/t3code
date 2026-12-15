@@ -1,0 +1,140 @@
+import * as Effect from "effect/Effect";
+import * as Path from "effect/Path";
+import * as Schema from "effect/Schema";
+
+import { TARGETS_DIR, staleRuntime, writeLauncher } from "./AgentDeviceShim.ts";
+
+/** Argent's home for T3 Code's server, apart from the user's own ~/.argent. */
+export const argentHomeDir = (path: Path.Path, stateDir: string) =>
+  path.join(stateDir, "device", "argent");
+
+/** Where T3 Code records the Argent server it started; launchers read its url and token. */
+export const argentServerFile = (path: Path.Path, stateDir: string) =>
+  path.join(argentHomeDir(path, stateDir), "server.json");
+
+export const ArgentServerFile = Schema.Struct({
+  url: Schema.String,
+  token: Schema.String,
+  entryPath: Schema.String,
+});
+
+/** The line `argent server start --json` prints once the server listens. */
+export const decodeArgentServerStart = Schema.decodeUnknownOption(
+  Schema.fromJsonString(Schema.Struct({ url: Schema.String, token: Schema.String })),
+);
+
+/** Top-level commands that would replace T3 Code's server, link, or setup. */
+const MANAGED_COMMANDS = [
+  "mcp",
+  "init",
+  "install",
+  "update",
+  "uninstall",
+  "remove",
+  "doctor",
+  "e2e",
+  "server",
+  "lens",
+  "link",
+  "unlink",
+  "enable",
+  "disable",
+  "flags",
+  "providers",
+  "config",
+  "secrets",
+  "telemetry",
+  "cloud",
+];
+
+const launcherSource = (
+  node: string,
+  input: {
+    readonly entryPath: string;
+    readonly serverFile: string;
+    readonly home: string;
+    readonly session: string;
+    readonly udid: string;
+  },
+) => `import { spawn } from "node:child_process";
+import { existsSync, readFileSync } from "node:fs";
+const entry = ${JSON.stringify(input.entryPath)};
+const managed = ${JSON.stringify(MANAGED_COMMANDS)};
+const args = process.argv.slice(2);
+const name = args[0] ?? "";
+if (managed.includes(name)) {
+  console.error("T3 Code runs Argent's server and setup, so \`" + name + "\` is not available through this command. Run a tool by name, or tools to list them.");
+  process.exit(1);
+}
+if (!existsSync(entry)) {
+  console.error(${JSON.stringify(staleRuntime("argent"))});
+  process.exit(1);
+}
+let server;
+try { server = JSON.parse(readFileSync(${JSON.stringify(input.serverFile)}, "utf8")); } catch {
+  console.error("T3 Code's Argent server is not running. Call device_open again to start it.");
+  process.exit(1);
+}
+const url = new URL(server.url);
+const failure = await fetch(new URL("/tools", url), {
+  method: "HEAD",
+  headers: { authorization: "Bearer " + server.token },
+  signal: AbortSignal.timeout(3000),
+}).then(
+  response => (response.ok ? undefined : "HTTP " + response.status),
+  error => error.cause?.code ?? error.name,
+);
+if (failure === "EPERM" || failure === "EACCES") {
+  console.error("This shell cannot reach T3 Code's Argent server at " + url.host + " (" + failure + "): a network sandbox is blocking localhost. Run this command again with network access, outside the sandbox.");
+  process.exit(1);
+}
+if (failure) {
+  console.error("T3 Code's Argent server at " + url.host + " is not reachable from this shell (" + failure + "). Call device_open again to restart it; if that succeeds and this repeats, this shell runs in a network sandbox, so run the command with network access, outside the sandbox.");
+  process.exit(1);
+}
+const command = ["", "help", "--help", "-h"].includes(name) ? ["tools"] : ["run", "tools", "--version", "-v"].includes(name) ? args : ["run", ...args];
+const env = {
+  ...process.env,
+  ELECTRON_RUN_AS_NODE: "1",
+  ARGENT_TOOLS_URL: server.url,
+  ARGENT_AUTH_TOKEN: server.token,
+  ARGENT_HOME_DIR: ${JSON.stringify(input.home)},
+  ARGENT_SESSION: ${JSON.stringify(input.session)},
+  ARGENT_UDID: ${JSON.stringify(input.udid)},
+  ARGENT_DISABLE_UPDATE_CHECK: "1",
+};
+const child = spawn(${JSON.stringify(node)}, [entry, ...command], { stdio: "inherit", env });
+child.on("error", error => { console.error(error.message); process.exitCode = 1; });
+child.on("exit", code => { process.exitCode = code ?? 1; });
+`;
+
+/** A launcher that runs Argent tools as one session on one device, so agents pass no --udid. */
+export const bindArgentLauncher = Effect.fn("Argent.bindLauncher")(function* (input: {
+  readonly entryPath: string;
+  readonly stateDir: string;
+  readonly session: string;
+  readonly udid: string;
+}) {
+  const path = yield* Path.Path;
+  return yield* writeLauncher({
+    dir: path.join(input.stateDir, TARGETS_DIR, input.session),
+    command: "argent",
+    source: (node) =>
+      launcherSource(node, {
+        entryPath: input.entryPath,
+        serverFile: argentServerFile(path, input.stateDir),
+        home: argentHomeDir(path, input.stateDir),
+        session: input.session,
+        udid: input.udid,
+      }),
+  });
+});
+
+export const isArgentLauncher = (path: Path.Path, launcher: string) =>
+  ["argent", "argent.cmd"].includes(path.basename(launcher));
+
+export type ArgentClaimOutcome = "held" | "in-use" | "failed";
+
+/** What `claim-device` answered with this HTTP status; Argent answers 409 only for DEVICE_IN_USE. */
+export const argentClaimOutcome = (status: number): ArgentClaimOutcome =>
+  status === 200 ? "held" : status === 409 ? "in-use" : "failed";
