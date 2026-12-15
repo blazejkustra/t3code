@@ -800,8 +800,10 @@ export const make = Effect.fn("LocalDeviceHost.make")(function* () {
       .head(`${endpoint.baseUrl}/tools`, { headers: { authorization: `Bearer ${endpoint.token}` } })
       .pipe(
         Effect.flatMap((response) => response.arrayBuffer.pipe(Effect.as(response.status === 200))),
-        Effect.timeout(Duration.seconds(2)),
+        Effect.timeout(Duration.seconds(5)),
         Effect.scoped,
+        Effect.filterOrFail((healthy) => healthy),
+        Effect.retry({ times: 1 }),
         Effect.orElseSucceed(() => false),
       );
 
@@ -812,16 +814,15 @@ export const make = Effect.fn("LocalDeviceHost.make")(function* () {
         HttpClientRequest.setHeader("x-argent-session", session),
         HttpClientRequest.bodyJson({ udid: deviceId, hold: true }),
         Effect.flatMap((request) => HttpClient.withScope(httpClient).execute(request)),
-        Effect.flatMap((response) =>
-          response.arrayBuffer.pipe(Effect.as(argentClaimOutcome(response.status))),
-        ),
-        Effect.timeout(Duration.seconds(15)),
+        Effect.flatMap((response) => response.arrayBuffer.pipe(Effect.as(response.status))),
+        Effect.timeout(Duration.seconds(5)),
         Effect.scoped,
-        Effect.tap((outcome) =>
-          outcome === "failed"
-            ? Effect.logWarning("Could not claim the device for Argent", { deviceId })
+        Effect.tap((status) =>
+          argentClaimOutcome(status) === "failed"
+            ? Effect.logWarning("Could not claim the device for Argent", { deviceId, status })
             : Effect.void,
         ),
+        Effect.map(argentClaimOutcome),
         Effect.catch((cause) =>
           Effect.logWarning("Could not claim the device for Argent", { deviceId, cause }).pipe(
             Effect.as("failed" as const),
@@ -897,7 +898,9 @@ export const make = Effect.fn("LocalDeviceHost.make")(function* () {
     if (result.timedOut || result.code !== 0 || Option.isNone(started)) {
       // The ready line carries the server's token, so only stderr goes into the error.
       return yield* failed("starting Argent")(
-        new Error(`argent server start exited with ${result.code}: ${result.stderr.slice(-500)}`),
+        new Error(
+          `argent server start ${result.timedOut ? "timed out" : `exited with ${result.code}`}: ${result.stderr.slice(-500)}`,
+        ),
       );
     }
     const endpoint: DeviceHost.AgentDeviceEndpoint = {
@@ -1025,11 +1028,7 @@ export const make = Effect.fn("LocalDeviceHost.make")(function* () {
           const argent = yield* ensureArgentServer(running, onPhase);
           const next = { ...running, argent };
           yield* Ref.set(runningRef, next);
-          return {
-            ...toReady(next),
-            agentDevice: argent,
-            claimAgentSession: claimArgentDevice(argent),
-          };
+          return { ...toReady(next), agentDevice: argent };
         }
         if (running.agentDevice) {
           const agentDevice = yield* startAgentDeviceDaemon(
@@ -1143,6 +1142,7 @@ export const make = Effect.fn("LocalDeviceHost.make")(function* () {
     ...(running.agentDevice
       ? { releaseAgentSession: releaseAgentDeviceSession(httpClient, running.agentDevice) }
       : {}),
+    ...(running.argent ? { claimAgentSession: claimArgentDevice(running.argent) } : {}),
   });
 
   const current: DeviceHost.DeviceHost["Service"]["current"] = Ref.get(runningRef).pipe(

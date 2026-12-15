@@ -92,7 +92,9 @@ if (failure) {
   console.error("T3 Code's Argent server at " + url.host + " is not reachable from this shell (" + failure + "). Call device_open again to restart it; if that succeeds and this repeats, this shell runs in a network sandbox, so run the command with network access, outside the sandbox.");
   process.exit(1);
 }
-const command = ["", "help", "--help", "-h"].includes(name) ? ["tools"] : ["run", "tools", "--version", "-v"].includes(name) ? args : ["run", ...args];
+const helpWords = ["", "help", "--help", "-h"];
+const passThrough = ["run", "tools", "--version", "-v"];
+const command = helpWords.includes(name) ? ["tools"] : passThrough.includes(name) ? args : ["run", ...args];
 const env = {
   ...process.env,
   ELECTRON_RUN_AS_NODE: "1",
