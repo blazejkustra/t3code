@@ -2289,6 +2289,7 @@ describe("Argent driver", () => {
       expect(released).toEqual([]);
       yield* service.agentLauncher({ ...target, targetArgs: [] });
       expect(released).toEqual([`/targets/${agent.session}/argent`]);
+      expect(yield* service.agentClaim(target)).toBeNull();
       yield* service.close({ threadId, deviceId });
       expect(bound).toEqual(["argent", "argent", undefined]);
       expect(released).toEqual([

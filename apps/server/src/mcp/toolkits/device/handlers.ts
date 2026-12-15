@@ -118,9 +118,13 @@ function argentQuickStart(
     `Drive it with ${commandWord(command, platform)}, Argent's CLI bound to this device and session, so it needs no --udid. Use this exact path; login shells may reset PATH.`,
     ...(claim === "in-use"
       ? [
-          `Another thread holds this device. Run ${commandWord(command, platform)} claim-device --hold --waitSeconds 240 to wait until it is free, or open another device from device_list.`,
+          `Another thread is using this device. Run ${commandWord(command, platform)} claim-device --hold --waitSeconds 90 to wait for it. If that fails, call device_open again; it frees the device once that thread is idle. Or open another device from device_list.`,
         ]
-      : []),
+      : claim === "failed"
+        ? [
+            `T3 Code could not hold this device for this thread. Run ${commandWord(command, platform)} claim-device --hold before driving it.`,
+          ]
+        : []),
     "Every app launch, deep link, tap, text entry, alert, setting, screenshot and recording on this device goes through it. Use device_screenshot just to look.",
     run("list-apps"),
     run("launch-app --bundleId <bundle-or-package-id>  # restart-app relaunches it"),
@@ -139,7 +143,7 @@ function argentQuickStart(
           `System alerts need Argent's accessibility setup, which it applies when it boots the simulator. If describe says it could not verify pre-boot accessibility settings, run ${commandWord(command, platform)} boot-device --udid ${device.id} --force once; it restarts the simulator.`,
         ]
       : []),
-    `Prefer refs over coordinates. Refs go stale when the screen changes: run describe again. Run ${commandWord(command, platform)} <tool> --help for flags, and tools to list every tool, such as system-settings, keyboard, gesture-swipe and button.`,
+    `Prefer refs over coordinates. Refs go stale when the screen changes: run describe again. Run ${commandWord(command, platform)} <tool> --help for flags, and ${commandWord(command, platform)} tools to list every tool, such as system-settings, keyboard, gesture-swipe and button.`,
     DIRECT_TOOLS_NOTE,
     OWN_COMMAND_NOTE,
     BOUND_COMMAND_NOTE,
@@ -421,7 +425,7 @@ const handlers = {
       const hostKind = after.hosts.find((host) => host.id === device.hostId)?.kind;
       const targetArgs =
         agent.driver === "argent"
-          ? ["--udid", agent.agentDeviceId ?? device.id]
+          ? []
           : [
               ...(agent.agentDeviceId === null
                 ? []
@@ -446,7 +450,7 @@ const handlers = {
         device,
         agentDevice: { command, targetArgs, session: agent.session },
         quickStart: [
-          ...(holders.length > 0
+          ...(holders.length > 0 && claim !== "in-use"
             ? [
                 holders.length === 1
                   ? `Thread ${holders[0]} also has this device open and may be driving it. If a command fails with DEVICE_IN_USE, open another device from device_list or wait for that thread.`

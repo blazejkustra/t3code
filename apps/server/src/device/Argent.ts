@@ -63,7 +63,7 @@ const managed = ${JSON.stringify(MANAGED_COMMANDS)};
 const args = process.argv.slice(2);
 const name = args[0] ?? "";
 if (managed.includes(name)) {
-  console.error("T3 Code runs Argent's server and setup, so \`" + name + "\` is not available through this command. Run a tool by name, or tools to list them.");
+  console.error("T3 Code runs Argent's server and setup, so \`" + name + "\` is not available through this command. Run a tool by name, or run tools to list them.");
   process.exit(1);
 }
 if (!existsSync(entry)) {
@@ -94,7 +94,8 @@ if (failure) {
 }
 const helpWords = ["", "help", "--help", "-h"];
 const passThrough = ["run", "tools", "--version", "-v"];
-const command = helpWords.includes(name) ? ["tools"] : passThrough.includes(name) ? args : ["run", ...args];
+const toolHelp = name === "help" && args.length > 1;
+const command = toolHelp ? ["run", args[1], "--help"] : helpWords.includes(name) ? ["tools"] : passThrough.includes(name) ? args : ["run", ...args];
 const env = {
   ...process.env,
   ELECTRON_RUN_AS_NODE: "1",
@@ -108,6 +109,7 @@ const env = {
 const child = spawn(${JSON.stringify(node)}, [entry, ...command], { stdio: "inherit", env });
 child.on("error", error => { console.error(error.message); process.exitCode = 1; });
 child.on("exit", code => { process.exitCode = code ?? 1; });
+for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(signal, () => child.kill(signal));
 `;
 
 /** A launcher that runs Argent tools as one session on one device, so agents pass no --udid. */
@@ -132,8 +134,7 @@ export const bindArgentLauncher = Effect.fn("Argent.bindLauncher")(function* (in
   });
 });
 
-export const isArgentLauncher = (path: Path.Path, launcher: string) =>
-  ["argent", "argent.cmd"].includes(path.basename(launcher));
+export const isArgentLauncher = (launcher: string) => /(^|[\\/])argent(\.cmd)?$/.test(launcher);
 
 export type ArgentClaimOutcome = "held" | "in-use" | "failed";
 

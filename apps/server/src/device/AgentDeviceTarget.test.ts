@@ -237,9 +237,12 @@ exec '${process.execPath.replaceAll("'", "'\"'\"'")}' "$@"
         session: "t3-a",
         udid: "UDID-1",
       });
-      expect(JSON.parse((yield* Effect.promise(() => launch(["--help"]))).stdout).args).toEqual([
-        "tools",
-      ]);
+      const argsFor = (input: ReadonlyArray<string>) =>
+        Effect.promise(() => launch(input)).pipe(
+          Effect.map((output) => JSON.parse(output.stdout).args),
+        );
+      expect(yield* argsFor(["--help"])).toEqual(["tools"]);
+      expect(yield* argsFor(["help", "describe"])).toEqual(["run", "describe", "--help"]);
       yield* Effect.promise(() =>
         expect(launch(["server", "start"])).rejects.toThrow(
           "is not available through this command",

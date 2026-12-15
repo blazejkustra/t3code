@@ -815,7 +815,7 @@ export const make = Effect.fn("LocalDeviceHost.make")(function* () {
         HttpClientRequest.bodyJson({ udid: deviceId, hold: true }),
         Effect.flatMap((request) => HttpClient.withScope(httpClient).execute(request)),
         Effect.flatMap((response) => response.arrayBuffer.pipe(Effect.as(response.status))),
-        Effect.timeout(Duration.seconds(5)),
+        Effect.timeout(Duration.seconds(30)),
         Effect.scoped,
         Effect.tap((status) =>
           argentClaimOutcome(status) === "failed"

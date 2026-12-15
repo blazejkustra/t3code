@@ -1555,7 +1555,9 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
         // Under the launcher lock, so a session that retires meanwhile cannot keep a claim.
         return yield* launcherLock.withPermit(
           Effect.suspend(() =>
-            boundLaunchers.has(session) ? claim(session, target.deviceId) : Effect.succeed(null),
+            isArgentLauncher(boundLaunchers.get(session) ?? "")
+              ? claim(session, target.deviceId)
+              : Effect.succeed(null),
           ),
         );
       }),
@@ -1777,7 +1779,7 @@ export const make = Effect.gen(function* () {
     // Best effort: an unreachable host fails fast in the launcher's connection check, and the
     // launcher goes either way. Only a failed or timed-out close can leave the device claimed.
     release: (launcher) =>
-      isArgentLauncher(path, launcher) ? releaseArgent(launcher) : releaseAgentDevice(launcher),
+      isArgentLauncher(launcher) ? releaseArgent(launcher) : releaseAgentDevice(launcher),
   };
   const probeContext =
     yield* Effect.context<Effect.Services<ReturnType<typeof SshDeviceHost.probe>>>();
