@@ -94,8 +94,13 @@ if (failure) {
 }
 const helpWords = ["", "help", "--help", "-h"];
 const passThrough = ["run", "tools", "--version", "-v"];
-const toolHelp = name === "help" && args.length > 1;
-const command = toolHelp ? ["run", args[1], "--help"] : helpWords.includes(name) ? ["tools"] : passThrough.includes(name) ? args : ["run", ...args];
+function argentArgs() {
+  if (name === "help" && args.length > 1) return ["run", args[1], "--help"];
+  if (helpWords.includes(name)) return ["tools"];
+  if (passThrough.includes(name)) return args;
+  return ["run", ...args];
+}
+const command = argentArgs();
 const env = {
   ...process.env,
   ELECTRON_RUN_AS_NODE: "1",
