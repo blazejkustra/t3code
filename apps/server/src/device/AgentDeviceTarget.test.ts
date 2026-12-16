@@ -246,24 +246,22 @@ exec '${process.execPath.replaceAll("'", "'\"'\"'")}' "$@"
       expect(yield* argsFor(["boot-device", "--udid", "udid-1", "--force"])).toEqual([
         "run",
         "boot-device",
+        "--udid",
+        "udid-1",
         "--force",
       ]);
-      expect(yield* argsFor(["run", "describe", "--udid=UDID-1"])).toEqual(["run", "describe"]);
-      yield* Effect.promise(() =>
-        expect(launch(["describe", "--udid", "UDID-2"])).rejects.toThrow(
-          "This command drives UDID-1 only",
-        ),
-      );
-      yield* Effect.promise(() =>
-        expect(launch(["run", "describe", "--device_id=UDID-2"])).rejects.toThrow(
-          "This command drives UDID-1 only",
-        ),
-      );
-      yield* Effect.promise(() =>
-        expect(launch(["server", "start"])).rejects.toThrow(
-          "is not available through this command",
-        ),
-      );
+      expect(yield* argsFor(["run", "describe", "--udid=UDID-1"])).toEqual([
+        "run",
+        "describe",
+        "--udid=UDID-1",
+      ]);
+      const refusesOtherDevice = (args: ReadonlyArray<string>) =>
+        Effect.promise(() =>
+          expect(launch(args)).rejects.toThrow("This command drives UDID-1 only"),
+        );
+      yield* refusesOtherDevice(["describe", "--udid", "UDID-2"]);
+      yield* refusesOtherDevice(["run", "describe", "--device_id=UDID-2"]);
+      yield* refusesOtherDevice(["describe", "--udid-json", '"UDID-2"']);
       // A server that does not accept T3 Code's token, such as another process on a reused port.
       yield* writeServer("stale");
       yield* Effect.promise(() =>

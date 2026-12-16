@@ -101,27 +101,23 @@ function argentArgs() {
   return ["run", ...args];
 }
 const boundUdid = ${JSON.stringify(input.udid)};
-const deviceFlags = ["--udid", "--device_id", "--device-id"];
-function deviceFlagOf(token) {
-  return deviceFlags.find(flag => token === flag || token.startsWith(flag + "="));
+const deviceFlags = ["--udid", "--device_id", "--device-id", "--udid-json", "--device_id-json"];
+function deviceValue(flag, raw) {
+  if (!flag.endsWith("-json")) return raw;
+  try { return JSON.parse(raw ?? ""); } catch { return undefined; }
 }
-function withBoundDevice(command) {
-  const kept = [];
-  for (let index = 0; index < command.length; index++) {
-    const flag = deviceFlagOf(command[index]);
-    if (!flag) {
-      kept.push(command[index]);
-      continue;
-    }
-    const value = command[index] === flag ? command[++index] : command[index].slice(flag.length + 1);
-    if (value?.toLowerCase() !== boundUdid.toLowerCase()) {
-      console.error("This command drives " + boundUdid + " only, so it takes no " + flag + ". To drive another device, call device_open for it and use the command it returns.");
-      process.exit(1);
-    }
+function assertBoundDevice(command) {
+  for (const [index, token] of command.entries()) {
+    const flag = deviceFlags.find(known => token === known || token.startsWith(known + "="));
+    if (!flag) continue;
+    const value = deviceValue(flag, token === flag ? command[index + 1] : token.slice(flag.length + 1));
+    if (typeof value === "string" && value.toLowerCase() === boundUdid.toLowerCase()) continue;
+    console.error("This command drives " + boundUdid + " only, so " + flag + " must name it or be left out. To drive another device, call device_open for it and use the command it returns.");
+    process.exit(1);
   }
-  return kept;
 }
-const command = withBoundDevice(argentArgs());
+const command = argentArgs();
+assertBoundDevice(command);
 const env = {
   ...process.env,
   ELECTRON_RUN_AS_NODE: "1",

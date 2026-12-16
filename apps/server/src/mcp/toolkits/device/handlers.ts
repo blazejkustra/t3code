@@ -145,7 +145,7 @@ export function argentQuickStart(
         ]
       : []),
     `The user is watching ${device.name} (${device.version}) in the Device panel.`,
-    `Drive it with ${executable}, Argent's CLI bound to this device and session, so it needs no --udid. Use this exact path; login shells may reset PATH.`,
+    `Drive it with ${executable}, Argent's CLI bound to this device and session, so it needs no --udid and refuses one for another device. Use this exact path; login shells may reset PATH.`,
     ...(claimNote ? [claimNote] : []),
     "Every app launch, deep link, tap, text entry, alert, setting, screenshot and recording on this device goes through it. Use device_screenshot just to look.",
     run("list-apps"),
@@ -162,7 +162,7 @@ export function argentQuickStart(
     run("device-logs-start --grep <process>  # then device-logs"),
     ...(device.platform === "ios" && !device.physical
       ? [
-          `System alerts need Argent's accessibility setup, which it applies when it boots the simulator. If describe says it could not verify pre-boot accessibility settings, run ${executable} boot-device --force once; it restarts the simulator.`,
+          `System alerts need Argent's accessibility setup, which it applies when it boots the simulator. If describe says it could not verify pre-boot accessibility settings, run ${executable} boot-device --udid ${device.id} --force once; it restarts the simulator.`,
         ]
       : []),
     `Prefer refs over coordinates. Refs go stale when the screen changes: run describe again. Run ${executable} <tool> --help for flags, and ${executable} tools to list every tool, such as system-settings, keyboard, gesture-swipe and button.`,
