@@ -46,7 +46,7 @@ describe("Argent quick start", () => {
     physical: false,
   };
   const quickStart = (claim: Parameters<typeof argentQuickStart>[2], holders: Array<string>) =>
-    argentQuickStart(device, "/targets/t3-a/argent", claim, holders, "darwin");
+    argentQuickStart(device, "/targets/t3-a/argent", claim, holders, "darwin", "0.38.0");
 
   it("names the holding thread and says to reopen before waiting when the device is in use", () => {
     const text = quickStart("in-use", ["thread-b"]);
@@ -66,5 +66,16 @@ describe("Argent quick start", () => {
     const text = quickStart(argentClaimOutcome(404), []);
     expect(text).toContain("This Argent version cannot reserve devices");
     expect(text).not.toContain("claim-device");
+  });
+
+  it("shows the coordinate flow until the installed Argent has element refs", () => {
+    const flow = (version: string) =>
+      argentQuickStart(device, "/targets/t3-a/argent", "held", [], "darwin", version);
+    expect(flow("0.38.0")).toContain("gesture-tap --x 0.5 --y 0.9");
+    expect(flow("0.38.0")).not.toContain("--ref");
+    expect(flow("0.38.0")).not.toContain("list-apps");
+    expect(flow("0.38.1-next.77")).not.toContain("--ref");
+    expect(flow("0.39.0")).toContain("gesture-tap --ref e3 --diff");
+    expect(flow("0.39.0")).not.toContain("--x 0.5");
   });
 });

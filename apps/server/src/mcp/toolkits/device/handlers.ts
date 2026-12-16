@@ -15,8 +15,9 @@ import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2Pe
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-import type { ArgentClaimOutcome } from "../../../device/Argent.ts";
+import { argentHasElementRefs, type ArgentClaimOutcome } from "../../../device/Argent.ts";
 import * as DeviceService from "../../../device/DeviceService.ts";
+import { ARGENT_VERSION } from "../../../device/DeviceToolchain.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
 import { threadWorkspaceRoot } from "../../../project/threadWorkspaceRoot.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
@@ -125,14 +126,44 @@ function argentClaimNote(claim: ArgentClaimOutcome | null, executable: string): 
   }
 }
 
+/** The commands of the pinned Argent 0.38.0, which has no refs, list-apps, alert or device logs. */
+const ARGENT_COORDINATE_COMMANDS = [
+  "launch-app --bundleId <bundle-or-package-id>  # restart-app relaunches it",
+  "open-url --url <deep-link-url>",
+  "describe  # element tree; each element ends with its tap point @(x,y)",
+  "gesture-tap --x 0.5 --y 0.9  # x and y from the @(x,y) describe printed",
+  'fill --text "text"  # types into the focused field: tap the field first',
+  "settings-permissions --action grant --permission camera --bundleId <id>",
+  "screenshot",
+  "screen-recording-start  # then screen-recording-stop",
+  "reinstall-app --bundleId <id> --appPath <path-to-.app-or-.apk>",
+];
+
+const ARGENT_REF_COMMANDS = [
+  "list-apps",
+  "launch-app --bundleId <bundle-or-package-id>  # restart-app relaunches it",
+  "open-url --url <deep-link-url>",
+  "describe  # element tree; a line starting [eN] has ref eN",
+  "gesture-tap --ref e3 --diff  # --diff prints what changed on screen",
+  'fill --ref e5 --text "text"',
+  "alert --action accept",
+  "settings-permissions --action grant --permission camera --bundleId <id>",
+  "screenshot",
+  "screen-recording-start  # then screen-recording-stop",
+  "reinstall-app --bundleId <id> --appPath <path-to-.app-or-.apk>  # uninstall-app removes",
+  "device-logs-start --grep <process>  # then device-logs",
+];
+
 export function argentQuickStart(
   device: DeviceSummary,
   command: string,
   claim: ArgentClaimOutcome | null,
   holders: ReadonlyArray<string>,
   platform: NodeJS.Platform,
+  argentVersion: string,
 ): string {
   const executable = commandWord(command, platform);
+  const refs = argentHasElementRefs(argentVersion);
   const run = (args: string) => `  ${executable} ${args}`;
   const claimNote = argentClaimNote(claim, executable);
   return [
@@ -148,24 +179,13 @@ export function argentQuickStart(
     `Drive it with ${executable}, Argent's CLI bound to this device and session, so it needs no --udid and refuses one for another device. Use this exact path; login shells may reset PATH.`,
     ...(claimNote ? [claimNote] : []),
     "Every app launch, deep link, tap, text entry, alert, setting, screenshot and recording on this device goes through it. Use device_screenshot just to look.",
-    run("list-apps"),
-    run("launch-app --bundleId <bundle-or-package-id>  # restart-app relaunches it"),
-    run("open-url --url <deep-link-url>"),
-    run("describe  # element tree; a line starting [eN] has ref eN"),
-    run("gesture-tap --ref e3 --diff  # --diff prints what changed on screen"),
-    run('fill --ref e5 --text "text"'),
-    run("alert --action accept"),
-    run("settings-permissions --action grant --permission camera --bundleId <id>"),
-    run("screenshot"),
-    run("screen-recording-start  # then screen-recording-stop"),
-    run("reinstall-app --bundleId <id> --appPath <path-to-.app-or-.apk>  # uninstall-app removes"),
-    run("device-logs-start --grep <process>  # then device-logs"),
+    ...(refs ? ARGENT_REF_COMMANDS : ARGENT_COORDINATE_COMMANDS).map(run),
     ...(device.platform === "ios" && !device.physical
       ? [
           `System alerts need Argent's accessibility setup, which it applies when it boots the simulator. If describe says it could not verify pre-boot accessibility settings, run ${executable} boot-device --udid ${device.id} --force once; it restarts the simulator.`,
         ]
       : []),
-    `Prefer refs over coordinates. Refs go stale when the screen changes: run describe again. Run ${executable} <tool> --help for flags, and ${executable} tools to list every tool, such as system-settings, keyboard, gesture-swipe and button.`,
+    `${refs ? "Prefer refs over coordinates. Refs go stale" : "Tap points go stale"} when the screen changes: run describe again. Run ${executable} <tool> --help for flags, and ${executable} tools to list every tool, such as system-settings, keyboard, gesture-swipe and button.`,
     DIRECT_TOOLS_NOTE,
     OWN_COMMAND_NOTE,
     BOUND_COMMAND_NOTE,
@@ -476,7 +496,7 @@ const handlers = {
             ? [holdersNote(holders, "DEVICE_IN_USE")]
             : []),
           agent.driver === "argent"
-            ? argentQuickStart(device, command, claim, holders, platform)
+            ? argentQuickStart(device, command, claim, holders, platform, ARGENT_VERSION)
             : agentDeviceQuickStart(
                 device,
                 [],

@@ -20,6 +20,7 @@ export const DEVICE_HUB_VERSION = DEVICE_TOOL_VERSIONS[DEVICE_HUB_PACKAGE];
 const AGENT_DEVICE_PACKAGE = "agent-device";
 export const AGENT_DEVICE_VERSION = DEVICE_TOOL_VERSIONS[AGENT_DEVICE_PACKAGE];
 const ARGENT_PACKAGE = "@swmansion/argent";
+export const ARGENT_VERSION = DEVICE_TOOL_VERSIONS[ARGENT_PACKAGE];
 /** Development only: installs Argent from this npm tarball instead of the pinned version. */
 export const ARGENT_DEV_TARBALL_ENV = "T3CODE_DEV_ARGENT_TARBALL";
 
@@ -81,7 +82,7 @@ const argentSpec = Effect.fn("DeviceToolchain.argentSpec")(function* (
 ) {
   const spec: ToolSpec = {
     name: ARGENT_PACKAGE,
-    version: DEVICE_TOOL_VERSIONS[ARGENT_PACKAGE],
+    version: ARGENT_VERSION,
     entry: ["dist", "cli.js"],
   };
   if (!devTarball) return spec;
