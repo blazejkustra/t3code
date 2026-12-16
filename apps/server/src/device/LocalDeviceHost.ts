@@ -807,28 +807,51 @@ export const make = Effect.fn("LocalDeviceHost.make")(function* () {
         Effect.orElseSucceed(() => false),
       );
 
+  const argentToolStatus = (
+    endpoint: DeviceHost.AgentDeviceEndpoint,
+    tool: string,
+    session: string,
+    body: Record<string, unknown>,
+  ) =>
+    HttpClientRequest.post(`${endpoint.baseUrl}/tools/${tool}`).pipe(
+      HttpClientRequest.bearerToken(endpoint.token),
+      HttpClientRequest.setHeader("x-argent-session", session),
+      HttpClientRequest.bodyJson(body),
+      Effect.flatMap((request) => HttpClient.withScope(httpClient).execute(request)),
+      Effect.flatMap((response) => response.arrayBuffer.pipe(Effect.as(response.status))),
+      Effect.timeout(Duration.seconds(30)),
+      Effect.scoped,
+    );
+
   const claimArgentDevice =
-    (endpoint: DeviceHost.AgentDeviceEndpoint) => (session: string, deviceId: string) =>
-      HttpClientRequest.post(`${endpoint.baseUrl}/tools/claim-device`).pipe(
-        HttpClientRequest.bearerToken(endpoint.token),
-        HttpClientRequest.setHeader("x-argent-session", session),
-        HttpClientRequest.bodyJson({ udid: deviceId, hold: true }),
-        Effect.flatMap((request) => HttpClient.withScope(httpClient).execute(request)),
-        Effect.flatMap((response) => response.arrayBuffer.pipe(Effect.as(response.status))),
-        Effect.timeout(Duration.seconds(30)),
-        Effect.scoped,
+    (endpoint: DeviceHost.AgentDeviceEndpoint) =>
+    (session: string, deviceId: string, ownSessions: ReadonlyArray<string>) => {
+      const claim = argentToolStatus(endpoint, "claim-device", session, {
+        udid: deviceId,
+        hold: true,
+      }).pipe(
         Effect.tap((status) =>
           argentClaimOutcome(status) === "failed"
             ? Effect.logWarning("Could not claim the device for Argent", { deviceId, status })
             : Effect.void,
         ),
         Effect.map(argentClaimOutcome),
+      );
+      const releaseFrom = (other: string) =>
+        argentToolStatus(endpoint, "release-device", other, { udid: deviceId }).pipe(Effect.ignore);
+      return claim.pipe(
+        Effect.filterOrElse(
+          (outcome) => outcome !== "in-use" || ownSessions.length === 0,
+          () =>
+            Effect.forEach(ownSessions, releaseFrom, { discard: true }).pipe(Effect.andThen(claim)),
+        ),
         Effect.catch((cause) =>
           Effect.logWarning("Could not claim the device for Argent", { deviceId, cause }).pipe(
             Effect.as("failed" as const),
           ),
         ),
       );
+    };
 
   // The server may predate this process (an earlier server crashed or ran another pin), so
   // stop it with the CLI that started it. Stopping it also ends every claim it held.
@@ -867,6 +890,7 @@ export const make = Effect.fn("LocalDeviceHost.make")(function* () {
     const installed = yield* installedArgentEntry(config.baseDir, devTarball).pipe(
       Effect.provideService(FileSystem.FileSystem, fs),
       Effect.provideService(Path.Path, path),
+      Effect.mapError(failed("installing Argent")),
     );
     if (!installed) yield* onPhase("installing", "Installing Argent.");
     const tool = yield* ensureArgent(config.baseDir, devTarball).pipe(

@@ -1,5 +1,6 @@
 import {
   type DeviceActionInput,
+  type DeviceAgentDriver,
   type DeviceCloseInput,
   type DeviceConfigureInput,
   type DeviceDetail,
@@ -244,6 +245,8 @@ export class DeviceService extends Context.Service<
       readonly hostId: DeviceHostId;
       readonly deviceId: DeviceId;
     }) => Effect.Effect<ArgentClaimOutcome | null>;
+    /** Releases the local launchers bound under a driver other than `driver`, ending their claims. */
+    readonly releaseOtherDriverLaunchers: (driver: DeviceAgentDriver) => Effect.Effect<void>;
     readonly state: Effect.Effect<DeviceServiceState>;
     readonly subscribe: Effect.Effect<PubSub.Subscription<DeviceServiceState>, never, Scope.Scope>;
     readonly configure: (
@@ -456,6 +459,50 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
           }),
         { discard: true },
       ),
+    );
+
+  /** The thread's Argent sessions on its other devices of this host. */
+  const ownArgentSessions = (target: {
+    readonly threadId: ThreadId;
+    readonly hostId: DeviceHostId;
+    readonly deviceId: DeviceId;
+  }) =>
+    SynchronizedRef.get(stateRef).pipe(
+      Effect.flatMap(({ state }) =>
+        Effect.forEach(
+          state.sessions.filter(
+            (session) =>
+              session.threadId === target.threadId &&
+              session.hostId === target.hostId &&
+              session.deviceId !== target.deviceId,
+          ),
+          (session) => agentDeviceSession(session.threadId, session.hostId, session.deviceId),
+        ),
+      ),
+      Effect.provideService(Digest.Digest, digest),
+      Effect.map((names) =>
+        names.filter((name) => isArgentLauncher(boundLaunchers.get(name) ?? "")),
+      ),
+    );
+
+  const releaseOtherDriverLaunchers = (driver: DeviceAgentDriver) =>
+    launcherLock.withPermit(
+      Effect.gen(function* () {
+        const release = launchers?.release;
+        if (!release) return;
+        const { state } = yield* SynchronizedRef.get(stateRef);
+        const local = yield* Effect.forEach(
+          state.sessions.filter((session) => session.hostId === LOCAL_DEVICE_HOST_ID),
+          (session) => agentDeviceSession(session.threadId, session.hostId, session.deviceId),
+        ).pipe(Effect.provideService(Digest.Digest, digest));
+        for (const name of new Set(local)) {
+          const launcher = boundLaunchers.get(name);
+          if (!launcher || hostSessionLaunchers.has(name)) continue;
+          if (isArgentLauncher(launcher) === (driver === "argent")) continue;
+          yield* release(launcher);
+          boundLaunchers.delete(name);
+        }
+      }),
     );
 
   // Uninterruptible so a committed retirement always prunes, even if its caller is cancelled.
@@ -1554,13 +1601,13 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
         ).pipe(Effect.provideService(Digest.Digest, digest));
         // Under the launcher lock, so a session that retires meanwhile cannot keep a claim.
         return yield* launcherLock.withPermit(
-          Effect.suspend(() =>
-            isArgentLauncher(boundLaunchers.get(session) ?? "")
-              ? claim(session, target.deviceId)
-              : Effect.succeed(null),
-          ),
+          Effect.gen(function* () {
+            if (!isArgentLauncher(boundLaunchers.get(session) ?? "")) return null;
+            return yield* claim(session, target.deviceId, yield* ownArgentSessions(target));
+          }),
         );
       }),
+      releaseOtherDriverLaunchers,
       state: SynchronizedRef.get(stateRef).pipe(Effect.map(({ state }) => state)),
       subscribe: PubSub.subscribe(statePubSub),
       configure,
@@ -1978,9 +2025,20 @@ export const make = Effect.gen(function* () {
     }
     return hosts;
   };
-  yield* reconcile(configuredHosts(yield* settings.getSettings));
+  const initial = yield* settings.getSettings;
+  let agentDriver = initial.deviceAgentDriver;
+  const followAgentDriver = (driver: DeviceAgentDriver) => {
+    if (driver === agentDriver) return Effect.void;
+    agentDriver = driver;
+    return service.releaseOtherDriverLaunchers(driver);
+  };
+  yield* reconcile(configuredHosts(initial));
   yield* changes.pipe(
-    Stream.runForEach((value) => reconcile(configuredHosts(value))),
+    Stream.runForEach((value) =>
+      reconcile(configuredHosts(value)).pipe(
+        Effect.andThen(() => followAgentDriver(value.deviceAgentDriver)),
+      ),
+    ),
     Effect.forkIn(scope),
   );
   yield* Effect.addFinalizer(() =>

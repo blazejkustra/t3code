@@ -1,8 +1,14 @@
-import type { DeviceHostSummary } from "@t3tools/contracts";
+import {
+  DeviceHostId,
+  DeviceId,
+  type DeviceHostSummary,
+  type DeviceSummary,
+} from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import { describe, expect, it } from "@effect/vitest";
 
-import { resolveHostId } from "./handlers.ts";
+import { argentClaimOutcome } from "../../../device/Argent.ts";
+import { argentQuickStart, resolveHostId } from "./handlers.ts";
 
 const hosts = [
   { id: "local", label: "This machine" },
@@ -27,4 +33,38 @@ describe("device tool helpers", () => {
       expect(yield* resolveHostId(hosts, "olivermac")).toBe(mac);
     }),
   );
+});
+
+describe("Argent quick start", () => {
+  const device: DeviceSummary = {
+    hostId: DeviceHostId.make("local"),
+    id: DeviceId.make("UDID-1"),
+    platform: "ios",
+    name: "iPhone 17",
+    version: "26.0",
+    booted: true,
+    physical: false,
+  };
+  const quickStart = (claim: Parameters<typeof argentQuickStart>[2], holders: Array<string>) =>
+    argentQuickStart(device, "/targets/t3-a/argent", claim, holders, "darwin");
+
+  it("names the holding thread and says to reopen before waiting when the device is in use", () => {
+    const text = quickStart("in-use", ["thread-b"]);
+    expect(text).toContain(
+      'Thread thread-b also has this device open and may be driving it. If a command fails with "is in use by another Argent session" or "is held by another Argent session"',
+    );
+    expect(text).not.toContain("DEVICE_IN_USE");
+    expect(text.indexOf("Call device_open again first")).toBeGreaterThan(-1);
+    expect(text.indexOf("Call device_open again first")).toBeLessThan(
+      text.indexOf("claim-device --hold --waitSeconds 90"),
+    );
+    expect(quickStart("held", ["thread-b"])).not.toContain("thread-b");
+  });
+
+  it("treats an Argent without claim-device as unable to reserve devices", () => {
+    expect(argentClaimOutcome(404)).toBe("unsupported");
+    const text = quickStart(argentClaimOutcome(404), []);
+    expect(text).toContain("This Argent version cannot reserve devices");
+    expect(text).not.toContain("claim-device");
+  });
 });

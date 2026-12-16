@@ -106,26 +106,47 @@ const OWN_COMMAND_NOTE =
 const BOUND_COMMAND_NOTE =
   "The command is removed when the device closes or T3 Code restarts. If it is missing, call device_open again.";
 
-function argentQuickStart(
+function holdersNote(holders: ReadonlyArray<string>, failure: string): string {
+  return holders.length === 1
+    ? `Thread ${holders[0]} also has this device open and may be driving it. If a command fails with ${failure}, open another device from device_list or wait for that thread.`
+    : `Threads ${holders.join(", ")} also have this device open and may be driving it. If a command fails with ${failure}, open another device from device_list or wait for those threads.`;
+}
+
+function argentClaimNote(claim: ArgentClaimOutcome | null, executable: string): string | null {
+  switch (claim) {
+    case "in-use":
+      return `Another Argent session is using this device. Call device_open again first; it frees the device once that thread is idle. If it is still in use, run ${executable} claim-device --hold --waitSeconds 90 to wait for it, or open another device from device_list.`;
+    case "unsupported":
+      return "This Argent version cannot reserve devices, so another thread may take this device over while you drive it.";
+    case "failed":
+      return `T3 Code could not hold this device for this thread. Run ${executable} claim-device --hold before driving it.`;
+    default:
+      return null;
+  }
+}
+
+export function argentQuickStart(
   device: DeviceSummary,
   command: string,
   claim: ArgentClaimOutcome | null,
+  holders: ReadonlyArray<string>,
   platform: NodeJS.Platform,
 ): string {
   const executable = commandWord(command, platform);
   const run = (args: string) => `  ${executable} ${args}`;
+  const claimNote = argentClaimNote(claim, executable);
   return [
+    ...(holders.length > 0 && claim !== "held"
+      ? [
+          holdersNote(
+            holders,
+            '"is in use by another Argent session" or "is held by another Argent session"',
+          ),
+        ]
+      : []),
     `The user is watching ${device.name} (${device.version}) in the Device panel.`,
     `Drive it with ${executable}, Argent's CLI bound to this device and session, so it needs no --udid. Use this exact path; login shells may reset PATH.`,
-    ...(claim === "in-use"
-      ? [
-          `Another thread is using this device. Run ${executable} claim-device --hold --waitSeconds 90 to wait for it. If that fails, call device_open again; it frees the device once that thread is idle. Or open another device from device_list.`,
-        ]
-      : claim === "failed"
-        ? [
-            `T3 Code could not hold this device for this thread. Run ${executable} claim-device --hold before driving it.`,
-          ]
-        : []),
+    ...(claimNote ? [claimNote] : []),
     "Every app launch, deep link, tap, text entry, alert, setting, screenshot and recording on this device goes through it. Use device_screenshot just to look.",
     run("list-apps"),
     run("launch-app --bundleId <bundle-or-package-id>  # restart-app relaunches it"),
@@ -141,7 +162,7 @@ function argentQuickStart(
     run("device-logs-start --grep <process>  # then device-logs"),
     ...(device.platform === "ios" && !device.physical
       ? [
-          `System alerts need Argent's accessibility setup, which it applies when it boots the simulator. If describe says it could not verify pre-boot accessibility settings, run ${executable} boot-device --udid ${device.id} --force once; it restarts the simulator.`,
+          `System alerts need Argent's accessibility setup, which it applies when it boots the simulator. If describe says it could not verify pre-boot accessibility settings, run ${executable} boot-device --force once; it restarts the simulator.`,
         ]
       : []),
     `Prefer refs over coordinates. Refs go stale when the screen changes: run describe again. Run ${executable} <tool> --help for flags, and ${executable} tools to list every tool, such as system-settings, keyboard, gesture-swipe and button.`,
@@ -451,15 +472,11 @@ const handlers = {
         device,
         agentDevice: { command, targetArgs, session: agent.session },
         quickStart: [
-          ...(holders.length > 0 && (claim === null || claim === "failed")
-            ? [
-                holders.length === 1
-                  ? `Thread ${holders[0]} also has this device open and may be driving it. If a command fails with DEVICE_IN_USE, open another device from device_list or wait for that thread.`
-                  : `Threads ${holders.join(", ")} also have this device open and may be driving it. If a command fails with DEVICE_IN_USE, open another device from device_list or wait for those threads.`,
-              ]
+          ...(holders.length > 0 && agent.driver !== "argent"
+            ? [holdersNote(holders, "DEVICE_IN_USE")]
             : []),
           agent.driver === "argent"
-            ? argentQuickStart(device, command, claim, platform)
+            ? argentQuickStart(device, command, claim, holders, platform)
             : agentDeviceQuickStart(
                 device,
                 [],

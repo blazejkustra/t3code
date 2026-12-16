@@ -100,7 +100,28 @@ function argentArgs() {
   if (passThrough.includes(name)) return args;
   return ["run", ...args];
 }
-const command = argentArgs();
+const boundUdid = ${JSON.stringify(input.udid)};
+const deviceFlags = ["--udid", "--device_id", "--device-id"];
+function deviceFlagOf(token) {
+  return deviceFlags.find(flag => token === flag || token.startsWith(flag + "="));
+}
+function withBoundDevice(command) {
+  const kept = [];
+  for (let index = 0; index < command.length; index++) {
+    const flag = deviceFlagOf(command[index]);
+    if (!flag) {
+      kept.push(command[index]);
+      continue;
+    }
+    const value = command[index] === flag ? command[++index] : command[index].slice(flag.length + 1);
+    if (value?.toLowerCase() !== boundUdid.toLowerCase()) {
+      console.error("This command drives " + boundUdid + " only, so it takes no " + flag + ". To drive another device, call device_open for it and use the command it returns.");
+      process.exit(1);
+    }
+  }
+  return kept;
+}
+const command = withBoundDevice(argentArgs());
 const env = {
   ...process.env,
   ELECTRON_RUN_AS_NODE: "1",
@@ -108,7 +129,7 @@ const env = {
   ARGENT_AUTH_TOKEN: server.token,
   ARGENT_HOME_DIR: ${JSON.stringify(input.home)},
   ARGENT_SESSION: ${JSON.stringify(input.session)},
-  ARGENT_UDID: ${JSON.stringify(input.udid)},
+  ARGENT_UDID: boundUdid,
   ARGENT_DISABLE_UPDATE_CHECK: "1",
 };
 const child = spawn(${JSON.stringify(node)}, [entry, ...command], { stdio: "inherit", env });
@@ -141,8 +162,13 @@ export const bindArgentLauncher = Effect.fn("Argent.bindLauncher")(function* (in
 
 export const isArgentLauncher = (launcher: string) => /(^|[\\/])argent(\.cmd)?$/.test(launcher);
 
-export type ArgentClaimOutcome = "held" | "in-use" | "failed";
+/** "unsupported": this Argent version has no `claim-device` tool, so it cannot reserve devices. */
+export type ArgentClaimOutcome = "held" | "in-use" | "unsupported" | "failed";
 
 /** What `claim-device` answered with this HTTP status; Argent answers 409 only for DEVICE_IN_USE. */
-export const argentClaimOutcome = (status: number): ArgentClaimOutcome =>
-  status === 200 ? "held" : status === 409 ? "in-use" : "failed";
+export const argentClaimOutcome = (status: number): ArgentClaimOutcome => {
+  if (status === 200) return "held";
+  if (status === 409) return "in-use";
+  if (status === 404) return "unsupported";
+  return "failed";
+};

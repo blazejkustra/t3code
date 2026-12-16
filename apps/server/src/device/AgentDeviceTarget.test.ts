@@ -243,6 +243,22 @@ exec '${process.execPath.replaceAll("'", "'\"'\"'")}' "$@"
         );
       expect(yield* argsFor(["--help"])).toEqual(["tools"]);
       expect(yield* argsFor(["help", "describe"])).toEqual(["run", "describe", "--help"]);
+      expect(yield* argsFor(["boot-device", "--udid", "udid-1", "--force"])).toEqual([
+        "run",
+        "boot-device",
+        "--force",
+      ]);
+      expect(yield* argsFor(["run", "describe", "--udid=UDID-1"])).toEqual(["run", "describe"]);
+      yield* Effect.promise(() =>
+        expect(launch(["describe", "--udid", "UDID-2"])).rejects.toThrow(
+          "This command drives UDID-1 only",
+        ),
+      );
+      yield* Effect.promise(() =>
+        expect(launch(["run", "describe", "--device_id=UDID-2"])).rejects.toThrow(
+          "This command drives UDID-1 only",
+        ),
+      );
       yield* Effect.promise(() =>
         expect(launch(["server", "start"])).rejects.toThrow(
           "is not available through this command",

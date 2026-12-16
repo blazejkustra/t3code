@@ -164,10 +164,15 @@ export interface DeviceHostReady {
     session: string,
     deviceId: string,
   ) => Effect.Effect<void, DeviceOperationError>;
-  /** Holds a device for an Argent session until it releases it. Set while an Argent server runs. */
+  /**
+   * Holds a device for an Argent session until it releases it. Set while an Argent server runs.
+   * When the device is in use, `ownSessions` (the thread's sessions on other devices) release it
+   * first, since a tool call there can name this device.
+   */
   readonly claimAgentSession?: (
     session: string,
     deviceId: string,
+    ownSessions: ReadonlyArray<string>,
   ) => Effect.Effect<ArgentClaimOutcome>;
   readonly hub: DeviceHubEndpoint;
   readonly devices: DeviceOperations;
