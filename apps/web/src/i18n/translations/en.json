@@ -17063,6 +17063,10 @@
   "b54d5742ca89d371": "Update",
   "7d9ac56125829eb1": "Check versions",
   "5be9c337d69e3d16": "Agent device access",
+  "1d44142d92f0c8f4": "New agent sessions can open and drive these devices.",
+  "5ba5723ec375df38": "EAS, Simlock and SSH hosts always use agent-device.",
+  "1263c252c02f1a8f": "The selected machines use different device drivers.",
+  "759122807f61e3d0": "Device driver",
   "94ef5d5a3b46989b": "Allow agents in this project to use the shared browser. Applies when the agent session next starts.",
   "b8769de4131b9f99": "Allow agents to use the shared browser. Projects can override it.",
   "02115dc63dd76d95": "Reset default browser access to default",
@@ -17097,13 +17101,16 @@
       "i": 1
     }
   ],
-  "151f86b6dcd56244": [
-    "New agent sessions can open and drive these devices. agent-device:",
+  "f2a2359a3d159c4f": [
+    "Agents drive this machine's devices with",
     " ",
-    {
-      "t": "DeviceToolVersions",
-      "i": 1
-    }
+    { "t": "a", "i": 1, "c": "Argent" },
+    ". T3 Code installs it on first use."
+  ],
+  "4b5f7d6020e9efa3": [
+    "Agents drive this machine's devices with agent-device:",
+    " ",
+    { "i": 1, "v": "v" }
   ],
   "093c68324c1b1280": "Add profile",
   "1f404c456e5b2a0b": "Blank profile",
@@ -17324,18 +17331,6 @@
   "4674823505f89562": "Agents reach HTTP MCP servers through T3 Code, which signs them in and keeps the sign-in out of the agent's config. Servers signed in elsewhere sign in again here. Open threads switch over when their agent restarts.",
   "889c35cc22f62748": "MCP gateway",
   "a9a30551ce8c448f": "Simlock device hosts",
-  "c508d418f41cd83d": "Argent device driver",
-  "0f2a71eb26c2f757": [
-    "Let agents drive this machine's simulators, emulators, and phones with",
-    " ",
-    {
-      "t": "a",
-      "i": 1,
-      "c": "Argent"
-    },
-    " ",
-    "instead of agent-device, from the next device they open. T3 Code installs Argent on first use."
-  ],
   "852caba091be79ab": "On a Mac, clone new worktrees from a checkout cached in the T3 home folder instead of writing every file. Uses Git’s normal checkout when it can’t. Turning it off deletes the cache.",
   "eaa192350a5a77de": "Fast worktree checkout",
   "c883c4e2a030429c": "The selected machines use different agent feedback modes.",
@@ -20950,7 +20945,6 @@
   "68cb5aca87d53d1d": "beta mcp server gateway sign in oauth token claude codex connector proxy",
   "6c09c8eca7fa5da8": "Simlock device hosts (alpha)",
   "f64cfb78d6194173": "beta alpha simlock callstack simulator emulator ios android pool lease gateway",
-  "a8f7266363879f73": "beta argent agent-device simulator emulator ios android phone driver",
   "53893f6abff70b43": "beta fast worktree checkout clone apfs copy-on-write cache macos speed",
   "7980d0b2268783f3": "send microphone audio dictation destination speech voice stt transcription environment machine consent privacy cloud OpenAI Grok OpenRouter",
   "3645943f4c91d7ff": "mic input audio device order priority preferred",
@@ -21040,6 +21034,7 @@
   "81aca3de1b2118ca": "device hosts ssh remote mac mini identity key connection eas expo cloud simlock pool gateway local simulators",
   "13af20be1cca2a7e": "Agents can use devices",
   "6acc981c55b72099": "allow simulator emulator ios android drive tools sessions",
+  "16bc2ee6ab23c200": "argent agent-device simulator emulator ios android phone driver",
   "d619bbb1d51bb16b": "Use devices",
   "3b5beae9541e613b": "device hub simulator emulator ios android install start version",
   "1b2f5a8deec6762f": "simulator support xcode android studio sdk avd runtime",

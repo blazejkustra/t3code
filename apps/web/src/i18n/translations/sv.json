@@ -17174,6 +17174,10 @@
   "b54d5742ca89d371": "Uppdatera",
   "7d9ac56125829eb1": "Kontrollera versioner",
   "5be9c337d69e3d16": "Agenters enhetsåtkomst",
+  "1d44142d92f0c8f4": "Nya agentsessioner kan öppna och styra de här enheterna.",
+  "5ba5723ec375df38": "EAS-, Simlock- och SSH-värdar använder alltid agent-device.",
+  "1263c252c02f1a8f": "De valda datorerna använder olika enhetsdrivrutiner.",
+  "759122807f61e3d0": "Enhetsdrivrutin",
   "94ef5d5a3b46989b": "Låt agenter i det här projektet använda den delade webbläsaren. Gäller när agentsessionen startar nästa gång.",
   "b8769de4131b9f99": "Låt agenter använda den delade webbläsaren. Projekt kan åsidosätta det.",
   "02115dc63dd76d95": "Återställ standardåtkomst för webbläsaren till standard",
@@ -17208,13 +17212,16 @@
       "i": 1
     }
   ],
-  "151f86b6dcd56244": [
-    "Nya agentsessioner kan öppna och styra de här enheterna. agent-device:",
+  "f2a2359a3d159c4f": [
+    "Agenter styr den här datorns enheter med",
     " ",
-    {
-      "t": "DeviceToolVersions",
-      "i": 1
-    }
+    { "t": "a", "i": 1, "c": "Argent" },
+    ". T3 Code installerar det vid första användningen."
+  ],
+  "4b5f7d6020e9efa3": [
+    "Agenter styr den här datorns enheter med agent-device:",
+    " ",
+    { "i": 1, "v": "v" }
   ],
   "093c68324c1b1280": "Lägg till profil",
   "1f404c456e5b2a0b": "Tom profil",
@@ -17435,18 +17442,6 @@
   "4674823505f89562": "Agenter når HTTP MCP-servrar via T3 Code, som loggar in på dem och håller inloggningen borta från agentens konfiguration. Servrar som är inloggade någon annanstans loggar in här igen. Öppna trådar byter när deras agent startar om.",
   "889c35cc22f62748": "MCP-gateway",
   "a9a30551ce8c448f": "Simlock-enhetsvärdar",
-  "c508d418f41cd83d": "Argent-enhetsdrivrutin",
-  "0f2a71eb26c2f757": [
-    "Låt agenter styra den här datorns simulatorer, emulatorer och telefoner med",
-    " ",
-    {
-      "t": "a",
-      "i": 1,
-      "c": "Argent"
-    },
-    " ",
-    "i stället för agent-device, från nästa enhet de öppnar. T3 Code installerar Argent vid första användningen."
-  ],
   "852caba091be79ab": "På en Mac klonas nya worktrees från en utcheckning som cachas i T3-hemmappen i stället för att varje fil skrivs. Använder Gits vanliga utcheckning när det inte går. Om du stänger av det tas cachen bort.",
   "eaa192350a5a77de": "Snabb utcheckning av worktree",
   "c883c4e2a030429c": "De valda datorerna använder olika lägen för återkoppling från agenter.",
@@ -21100,7 +21095,6 @@
   "68cb5aca87d53d1d": "beta mcp server gateway logga in oauth token claude codex anslutning proxy",
   "6c09c8eca7fa5da8": "Simlock-enhetsvärdar (alfa)",
   "f64cfb78d6194173": "beta alpha simlock callstack simulator emulator ios android pool lån gateway",
-  "a8f7266363879f73": "beta argent agent-device simulator emulator ios android telefon drivrutin",
   "53893f6abff70b43": "beta snabb worktree utcheckning klon apfs copy-on-write cache macos hastighet",
   "7980d0b2268783f3": "skicka mikrofonljud diktering mål tal röst stt transkribering miljö dator samtycke integritet moln OpenAI Grok OpenRouter",
   "3645943f4c91d7ff": "mikrofon indata ljud enhet ordning prioritet föredragen",
@@ -21190,6 +21184,7 @@
   "81aca3de1b2118ca": "enhetsvärdar ssh fjärr mac mini identitet nyckel anslutning eas expo moln simlock pool gateway lokala simulatorer",
   "13af20be1cca2a7e": "Agenter kan använda enheter",
   "6acc981c55b72099": "tillåt simulator emulator ios android styr verktyg sessioner",
+  "16bc2ee6ab23c200": "argent agent-device simulator emulator ios android telefon drivrutin driver",
   "d619bbb1d51bb16b": "Använd enheter",
   "3b5beae9541e613b": "enhetshubb simulator emulator ios android installera starta version",
   "1b2f5a8deec6762f": "simulatorstöd xcode android studio sdk avd körmiljö",

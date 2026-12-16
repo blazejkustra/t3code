@@ -1578,7 +1578,7 @@ export const ServerSettings = Schema.Struct({
   simlockDeviceHosts: SimlockDeviceHostConfigs.pipe(Schema.withDecodingDefault(Effect.succeed([]))),
   /** Alpha: Simlock device hosts. Off, the server ignores `simlockDeviceHosts`. */
   simlockDeviceHostsEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
-  /** Labs: the CLI agents drive local devices with. */
+  /** The CLI agents drive local devices with. */
   deviceAgentDriver: DeviceAgentDriver.pipe(
     Schema.withDecodingDefault(Effect.succeed("agent-device" as const)),
   ),

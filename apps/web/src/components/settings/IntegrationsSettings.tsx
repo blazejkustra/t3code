@@ -1,7 +1,11 @@
 import { managedCapabilityDenial } from "@t3tools/client-runtime/contract-labels";
 import { DeviceHostUpdates } from "../device/DeviceHostUpdates";
 import { DeviceToolVersions } from "../device/DeviceToolVersions";
-import { useScopedSettings, useUpdateScopedSettings } from "./useScopedSettings";
+import {
+  useScopedSettings,
+  useScopedSettingsMixed,
+  useUpdateScopedSettings,
+} from "./useScopedSettings";
 import { ScopedSwitch } from "./ScopedSwitch";
 import { DeviceSourcesSettings } from "./DeviceSourcesSettings";
 import {
@@ -33,6 +37,7 @@ import {
   isBuiltInBrowserProfileId,
   resolveBrowserProfiles,
   type BrowserImportSource,
+  DeviceAgentDriver,
   type PreviewAppearancePreference,
   type PreviewViewportSetting,
 } from "@t3tools/contracts";
@@ -41,7 +46,7 @@ import { isValidSearchUrlTemplate } from "@t3tools/shared/preview";
 import { PREVIEW_VIEWPORT_PRESETS } from "@t3tools/shared/previewViewport";
 import { MoreVertical, Plus as PlusIcon } from "lucide-react";
 import * as Schema from "effect/Schema";
-import { useRef, useState } from "react";
+import { type ReactNode, useRef, useState } from "react";
 import { getMessages, msg, T, useGT, useMessages, Var, type Msg } from "gt-react";
 import { type MessageResolver } from "../../i18n/messages";
 
@@ -1052,16 +1057,7 @@ function DeviceIntegrationControls({
         {...searchableSetting("agent-device-access")}
         serverScoped
         settingKeys={["enableAgentDeviceAccess"]}
-        description={
-          <T>
-            New agent sessions can open and drive these devices. agent-device:{" "}
-            <DeviceToolVersions
-              action={versionActions("agent")}
-              kind="agent"
-              tools={state.hosts.find((host) => host.kind === "local")?.tools}
-            />
-          </T>
-        }
+        description={gt`New agent sessions can open and drive these devices.`}
         control={
           <>
             {pending === "agent" ? <AgentDeviceSetupStatus state={state} pending compact /> : null}
@@ -1084,6 +1080,17 @@ function DeviceIntegrationControls({
           </>
         }
       />
+      {projectScope ? null : (
+        <DeviceDriverSetting
+          agentDeviceStatus={
+            <DeviceToolVersions
+              action={versionActions("agent")}
+              kind="agent"
+              tools={state.hosts.find((host) => host.kind === "local")?.tools}
+            />
+          }
+        />
+      )}
       {environmentId ? (
         <DeviceHostUpdates
           state={{ ...state, hosts: state.hosts.filter((host) => host.kind === "local") }}
@@ -1091,6 +1098,79 @@ function DeviceIntegrationControls({
         />
       ) : null}
     </>
+  );
+}
+
+const DEVICE_AGENT_DRIVER_LABELS: Record<DeviceAgentDriver, string> = {
+  "agent-device": "agent-device",
+  argent: "Argent",
+};
+
+function DeviceDriverSetting({ agentDeviceStatus }: { agentDeviceStatus: ReactNode }) {
+  const searchableSetting = useSearchableSetting();
+  const gt = useGT();
+  const settings = useScopedSettings();
+  const updateSettings = useUpdateScopedSettings();
+  const mixed = useScopedSettingsMixed(["deviceAgentDriver"]);
+  const remoteHint = gt`EAS, Simlock and SSH hosts always use agent-device.`;
+  return (
+    <SettingsRow
+      serverScoped
+      {...searchableSetting("device-agent-driver")}
+      settingKeys={["deviceAgentDriver"]}
+      description={
+        mixed ? (
+          gt`The selected machines use different device drivers.`
+        ) : settings.deviceAgentDriver === "argent" ? (
+          <>
+            <T>
+              Agents drive this machine&apos;s devices with{" "}
+              <a
+                href="https://argent.swmansion.com"
+                target="_blank"
+                rel="noreferrer"
+                className="underline underline-offset-2"
+              >
+                Argent
+              </a>
+              . T3 Code installs it on first use.
+            </T>{" "}
+            {remoteHint}
+          </>
+        ) : (
+          <>
+            <T>
+              Agents drive this machine&apos;s devices with agent-device:{" "}
+              <Var>{agentDeviceStatus}</Var>
+            </T>{" "}
+            {remoteHint}
+          </>
+        )
+      }
+      control={
+        <Select
+          value={mixed ? null : settings.deviceAgentDriver}
+          onValueChange={(driver) => {
+            if (driver !== null) updateSettings({ deviceAgentDriver: driver });
+          }}
+        >
+          <SelectTrigger size="sm" className="w-full sm:w-40" aria-label={gt`Device driver`}>
+            <SelectValue>
+              {(driver: DeviceAgentDriver | null) =>
+                driver === null ? gt`Mixed` : DEVICE_AGENT_DRIVER_LABELS[driver]
+              }
+            </SelectValue>
+          </SelectTrigger>
+          <SelectPopup align="end" alignItemWithTrigger={false}>
+            {DeviceAgentDriver.literals.map((driver) => (
+              <SelectItem key={driver} hideIndicator value={driver}>
+                {DEVICE_AGENT_DRIVER_LABELS[driver]}
+              </SelectItem>
+            ))}
+          </SelectPopup>
+        </Select>
+      }
+    />
   );
 }
 

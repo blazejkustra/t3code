@@ -17258,6 +17258,10 @@
   "b54d5742ca89d371": "Actualizar",
   "7d9ac56125829eb1": "Comprobar versiones",
   "5be9c337d69e3d16": "Acceso de agentes a dispositivos",
+  "1d44142d92f0c8f4": "Las nuevas sesiones de agente pueden abrir y controlar estos dispositivos.",
+  "5ba5723ec375df38": "Los hosts de EAS, Simlock y SSH siempre usan agent-device.",
+  "1263c252c02f1a8f": "Las máquinas seleccionadas usan distintos controladores de dispositivos.",
+  "759122807f61e3d0": "Controlador de dispositivos",
   "94ef5d5a3b46989b": "Permite que los agentes de este proyecto usen el navegador compartido. Se aplica la próxima vez que se inicie la sesión del agente.",
   "b8769de4131b9f99": "Permite que los agentes usen el navegador compartido. Los proyectos pueden anularlo.",
   "02115dc63dd76d95": "Restablecer el acceso predeterminado al navegador al valor predeterminado",
@@ -17292,13 +17296,16 @@
       "i": 1
     }
   ],
-  "151f86b6dcd56244": [
-    "Las nuevas sesiones de agente pueden abrir y controlar estos dispositivos. agent-device:",
+  "f2a2359a3d159c4f": [
+    "Los agentes controlan los dispositivos de este equipo con",
     " ",
-    {
-      "t": "DeviceToolVersions",
-      "i": 1
-    }
+    { "t": "a", "i": 1, "c": "Argent" },
+    ". T3 Code lo instala la primera vez que se usa."
+  ],
+  "4b5f7d6020e9efa3": [
+    "Los agentes controlan los dispositivos de este equipo con agent-device:",
+    " ",
+    { "i": 1, "v": "v" }
   ],
   "093c68324c1b1280": "Añadir perfil",
   "1f404c456e5b2a0b": "Perfil en blanco",
@@ -17519,18 +17526,6 @@
   "4674823505f89562": "Los agentes acceden a los servidores MCP HTTP a través de T3 Code, que inicia sesión en ellos y mantiene la sesión fuera de la configuración del agente. Los servidores con sesión iniciada en otro lugar vuelven a iniciarla aquí. Los hilos abiertos cambian cuando su agente se reinicia.",
   "889c35cc22f62748": "Pasarela MCP",
   "a9a30551ce8c448f": "Hosts de dispositivos Simlock",
-  "c508d418f41cd83d": "Controlador de dispositivos Argent",
-  "0f2a71eb26c2f757": [
-    "Permite que los agentes controlen los simuladores, emuladores y teléfonos de este equipo con",
-    " ",
-    {
-      "t": "a",
-      "i": 1,
-      "c": "Argent"
-    },
-    " ",
-    "en lugar de agent-device, a partir del siguiente dispositivo que abran. T3 Code instala Argent la primera vez que se usa."
-  ],
   "852caba091be79ab": "En un Mac, clona los nuevos worktrees desde un checkout en caché en la carpeta de inicio de T3 en lugar de escribir cada archivo. Usa el checkout normal de Git cuando no puede. Al desactivarlo se elimina la caché.",
   "eaa192350a5a77de": "Checkout rápido de worktrees",
   "c883c4e2a030429c": "Las máquinas seleccionadas usan distintos modos de comentarios de agentes.",
@@ -21195,7 +21190,6 @@
   "68cb5aca87d53d1d": "beta mcp servidor pasarela gateway iniciar sesión oauth token claude codex conector proxy",
   "6c09c8eca7fa5da8": "Hosts de dispositivos Simlock (alfa)",
   "f64cfb78d6194173": "beta alfa simlock callstack simulador emulador ios android grupo préstamo gateway",
-  "a8f7266363879f73": "beta argent agent-device simulador emulador ios android teléfono controlador",
   "53893f6abff70b43": "beta worktree rápido checkout clonar apfs copy-on-write caché macos velocidad",
   "7980d0b2268783f3": "enviar audio del micrófono dictado destino voz habla stt transcripción entorno máquina consentimiento privacidad nube OpenAI Grok OpenRouter",
   "3645943f4c91d7ff": "micrófono entrada audio dispositivo orden prioridad preferido",
@@ -21285,6 +21279,7 @@
   "81aca3de1b2118ca": "hosts de dispositivos ssh remoto mac mini identidad clave conexión eas expo nube simlock grupo gateway simuladores locales",
   "13af20be1cca2a7e": "Los agentes pueden usar dispositivos",
   "6acc981c55b72099": "permitir simulador emulador ios android controlar herramientas sesiones",
+  "16bc2ee6ab23c200": "argent agent-device simulador emulador ios android teléfono controlador driver",
   "d619bbb1d51bb16b": "Usar dispositivos",
   "3b5beae9541e613b": "hub de dispositivos simulador emulador ios android instalar iniciar versión",
   "1b2f5a8deec6762f": "simulador compatibilidad xcode android studio sdk avd runtime",

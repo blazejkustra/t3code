@@ -17354,6 +17354,10 @@
   "b54d5742ca89d371": "Aktualisieren",
   "7d9ac56125829eb1": "Versionen prüfen",
   "5be9c337d69e3d16": "Gerätezugriff für Agenten",
+  "1d44142d92f0c8f4": "Neue Agentensitzungen können diese Geräte öffnen und steuern.",
+  "5ba5723ec375df38": "EAS-, Simlock- und SSH-Hosts verwenden immer agent-device.",
+  "1263c252c02f1a8f": "Die ausgewählten Rechner verwenden unterschiedliche Gerätetreiber.",
+  "759122807f61e3d0": "Gerätetreiber",
   "94ef5d5a3b46989b": "Agenten in diesem Projekt den gemeinsamen Browser nutzen lassen. Gilt ab dem nächsten Start der Agentensitzung.",
   "b8769de4131b9f99": "Agenten den gemeinsamen Browser nutzen lassen. Projekte können das überschreiben.",
   "02115dc63dd76d95": "Standard-Browserzugriff auf Standard zurücksetzen",
@@ -17388,13 +17392,16 @@
       "i": 1
     }
   ],
-  "151f86b6dcd56244": [
-    "Neue Agentensitzungen können diese Geräte öffnen und steuern. agent-device:",
+  "f2a2359a3d159c4f": [
+    "Agenten steuern die Geräte dieses Rechners mit",
     " ",
-    {
-      "t": "DeviceToolVersions",
-      "i": 1
-    }
+    { "t": "a", "i": 1, "c": "Argent" },
+    ". T3 Code installiert es bei der ersten Verwendung."
+  ],
+  "4b5f7d6020e9efa3": [
+    "Agenten steuern die Geräte dieses Rechners mit agent-device:",
+    " ",
+    { "i": 1, "v": "v" }
   ],
   "093c68324c1b1280": "Profil hinzufügen",
   "1f404c456e5b2a0b": "Leeres Profil",
@@ -17615,18 +17622,6 @@
   "4674823505f89562": "Agenten erreichen HTTP-MCP-Server über T3 Code, das sie anmeldet und die Anmeldung aus der Konfiguration des Agenten heraushält. Anderswo angemeldete Server werden hier neu angemeldet. Offene Threads wechseln, sobald ihr Agent neu startet.",
   "889c35cc22f62748": "MCP-Gateway",
   "a9a30551ce8c448f": "Simlock-Geräte-Hosts",
-  "c508d418f41cd83d": "Argent-Gerätetreiber",
-  "0f2a71eb26c2f757": [
-    "Agenten steuern die Simulatoren, Emulatoren und Telefone dieses Rechners mit",
-    " ",
-    {
-      "t": "a",
-      "i": 1,
-      "c": "Argent"
-    },
-    " ",
-    "statt mit agent-device, ab dem nächsten Gerät, das sie öffnen. T3 Code installiert Argent bei der ersten Verwendung."
-  ],
   "852caba091be79ab": "Auf einem Mac neue Worktrees aus einem im T3-Home-Ordner zwischengespeicherten Checkout klonen, statt jede Datei zu schreiben. Verwendet den normalen Git-Checkout, wenn das nicht geht. Beim Ausschalten wird der Cache gelöscht.",
   "eaa192350a5a77de": "Schneller Worktree-Checkout",
   "c883c4e2a030429c": "Die ausgewählten Rechner verwenden unterschiedliche Modi für Agenten-Feedback.",
@@ -21288,7 +21283,6 @@
   "68cb5aca87d53d1d": "beta mcp server gateway anmelden oauth token claude codex connector proxy",
   "6c09c8eca7fa5da8": "Simlock-Geräte-Hosts (Alpha)",
   "f64cfb78d6194173": "beta alpha simlock callstack simulator emulator ios android pool lease gateway",
-  "a8f7266363879f73": "beta argent agent-device simulator emulator ios android telefon treiber",
   "53893f6abff70b43": "beta schneller worktree checkout klonen apfs copy-on-write cache macos geschwindigkeit",
   "7980d0b2268783f3": "mikrofon audio senden diktat ziel sprache spracheingabe stt transkription umgebung rechner einwilligung datenschutz cloud OpenAI Grok OpenRouter",
   "3645943f4c91d7ff": "mikrofon eingabe audio gerät reihenfolge priorität bevorzugt",
@@ -21378,6 +21372,7 @@
   "81aca3de1b2118ca": "gerät hosts ssh remote mac mini identität schlüssel verbindung eas expo cloud simlock pool gateway lokale simulatoren",
   "13af20be1cca2a7e": "Agenten können Geräte nutzen",
   "6acc981c55b72099": "erlauben simulator emulator ios android steuern tools sitzungen",
+  "16bc2ee6ab23c200": "argent agent-device simulator emulator ios android telefon treiber driver",
   "d619bbb1d51bb16b": "Geräte nutzen",
   "3b5beae9541e613b": "geräte-hub simulator emulator ios android installieren starten version",
   "1b2f5a8deec6762f": "simulator unterstützung xcode android studio sdk avd laufzeit",
