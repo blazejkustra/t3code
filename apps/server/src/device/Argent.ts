@@ -1,3 +1,4 @@
+import * as NodeOS from "node:os";
 import * as Effect from "effect/Effect";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
@@ -55,9 +56,12 @@ const launcherSource = (
     readonly home: string;
     readonly session: string;
     readonly udid: string;
+    readonly simulatorDevicesDir: string;
   },
-) => `import { spawn } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
+) => `import { execFileSync, spawn } from "node:child_process";
+import { createHash } from "node:crypto";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 const entry = ${JSON.stringify(input.entryPath)};
 const managed = ${JSON.stringify(MANAGED_COMMANDS)};
 const args = process.argv.slice(2);
@@ -106,12 +110,38 @@ function deviceValue(flag, raw) {
   if (!flag.endsWith("-json")) return raw;
   try { return JSON.parse(raw ?? ""); } catch { return undefined; }
 }
+function readPlist(file) {
+  return JSON.parse(execFileSync("plutil", ["-convert", "json", "-o", "-", file], { encoding: "utf8" }));
+}
+function inspectorId(vendorId, bundleId, mode) {
+  return createHash("sha256").update("apple-" + vendorId + "-" + bundleId + "-" + mode).digest("hex").slice(0, 40);
+}
+function boundSimulatorDebuggerIds() {
+  const groups = join(${JSON.stringify(input.simulatorDevicesDir)}, boundUdid, "data", "Containers", "Shared", "SystemGroup");
+  const ids = new Set();
+  try {
+    for (const group of readdirSync(groups)) {
+      const file = join(groups, group, "Library", "Caches", "com.apple.lsdidentifiers.plist");
+      if (!existsSync(file)) continue;
+      for (const vendor of Object.values(readPlist(file).LSVendors ?? {})) {
+        for (const bundleId of vendor.LSApplications ?? []) {
+          for (const mode of ["fusebox", "legacy"]) ids.add(inspectorId(vendor.LSVendorIdentifier, bundleId, mode));
+        }
+      }
+    }
+  } catch {}
+  return ids;
+}
+function namesBoundDevice(flag, value) {
+  if (value.toLowerCase() === boundUdid.toLowerCase()) return true;
+  return flag.startsWith("--device") && boundSimulatorDebuggerIds().has(value.toLowerCase());
+}
 function assertBoundDevice(command) {
   for (const [index, token] of command.entries()) {
     const flag = deviceFlags.find(known => token === known || token.startsWith(known + "="));
     if (!flag) continue;
     const value = deviceValue(flag, token === flag ? command[index + 1] : token.slice(flag.length + 1));
-    if (typeof value === "string" && value.toLowerCase() === boundUdid.toLowerCase()) continue;
+    if (typeof value === "string" && namesBoundDevice(flag, value)) continue;
     console.error("This command drives " + boundUdid + " only, so " + flag + " must name it or be left out. To drive another device, call device_open for it and use the command it returns.");
     process.exit(1);
   }
@@ -140,6 +170,7 @@ export const bindArgentLauncher = Effect.fn("Argent.bindLauncher")(function* (in
   readonly stateDir: string;
   readonly session: string;
   readonly udid: string;
+  readonly simulatorDevicesDir?: string;
 }) {
   const path = yield* Path.Path;
   return yield* writeLauncher({
@@ -152,6 +183,9 @@ export const bindArgentLauncher = Effect.fn("Argent.bindLauncher")(function* (in
         home: argentHomeDir(path, input.stateDir),
         session: input.session,
         udid: input.udid,
+        simulatorDevicesDir:
+          input.simulatorDevicesDir ??
+          path.join(NodeOS.homedir(), "Library", "Developer", "CoreSimulator", "Devices"),
       }),
   });
 });

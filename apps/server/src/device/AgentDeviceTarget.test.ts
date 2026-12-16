@@ -53,6 +53,32 @@ const argentServer = Effect.acquireRelease(
   (server) => Effect.promise(() => new Promise<void>((resolve) => server.close(() => resolve()))),
 ).pipe(Effect.map((server) => (server.address() as NodeNet.AddressInfo).port));
 
+const bindTestArgent = (entrySource: string) =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const dir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-argent-" });
+    const entryPath = path.join(dir, "cli.mjs");
+    yield* fs.writeFileString(entryPath, entrySource);
+    const port = yield* argentServer;
+    const serverFile = argentServerFile(path, dir);
+    yield* fs.makeDirectory(path.dirname(serverFile), { recursive: true });
+    yield* fs.writeFileString(
+      serverFile,
+      JSON.stringify({ url: `http://127.0.0.1:${port}`, token: "secret", entryPath }),
+    );
+    const command = yield* bindArgentLauncher({
+      entryPath,
+      stateDir: dir,
+      session: "t3-a",
+      udid: "UDID-1",
+      simulatorDevicesDir: path.join(dir, "Devices"),
+    });
+    const launch = (args: ReadonlyArray<string>) =>
+      exec(process.execPath, [path.join(path.dirname(command), "argent-launcher.mjs"), ...args]);
+    return { dir, launch };
+  });
+
 describe("host-bound agent commands", () => {
   it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
     "runs both desktop hops as Node with a stripped environment, preserving arguments and exit code",
@@ -277,6 +303,50 @@ exec '${process.execPath.replaceAll("'", "'\"'\"'")}' "$@"
       Effect.provideService(HostProcess.ExecutablePath, process.execPath),
       Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
     ),
+  );
+
+  it.effect.skipIf(HostProcess.Platform.defaultValue() !== "darwin")(
+    "lets --device_id name the bound simulator by an app's logical device id",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const { dir, launch } = yield* bindTestArgent(
+          "console.log(JSON.stringify(process.argv.slice(2)));",
+        );
+        const groups = path.join(dir, "Devices", "UDID-1", "data", "Containers", "Shared");
+        const caches = path.join(groups, "SystemGroup", "GROUP", "Library", "Caches");
+        yield* fs.makeDirectory(caches, { recursive: true });
+        yield* fs.writeFileString(
+          path.join(caches, "com.apple.lsdidentifiers.plist"),
+          `<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict><key>LSVendors</key><dict><key>BundleID:com.example</key><dict>
+<key>LSApplications</key><array><string>com.example.app</string></array>
+<key>LSVendorIdentifier</key><string>2629D392-8CA3-42F2-9433-7697749CF681</string>
+</dict></dict></dict></plist>`,
+        );
+        const logicalId = "56f8ecbd64c1b486e534c505bf8e98fafe122925";
+        const refused = (args: ReadonlyArray<string>) =>
+          Effect.promise(() =>
+            expect(launch(args)).rejects.toThrow("This command drives UDID-1 only"),
+          );
+        const { stdout } = yield* Effect.promise(() =>
+          launch(["debugger-log-registry", "--device_id", logicalId]),
+        );
+        expect(JSON.parse(stdout)).toEqual([
+          "run",
+          "debugger-log-registry",
+          "--device_id",
+          logicalId,
+        ]);
+        yield* refused(["debugger-log-registry", "--device_id", "b".repeat(40)]);
+        yield* refused(["describe", "--udid", logicalId]);
+      }).pipe(
+        Effect.scoped,
+        Effect.provideService(HostProcess.IsExecutable, false),
+        Effect.provideService(HostProcess.ExecutablePath, process.execPath),
+        Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+      ),
   );
 
   it("tells a released session from a close that failed or timed out", () => {
