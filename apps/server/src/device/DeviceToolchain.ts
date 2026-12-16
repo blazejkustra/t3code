@@ -1,4 +1,4 @@
-import type { DeviceToolVersions } from "@t3tools/contracts";
+import type { DeviceToolVersion, DeviceToolVersions } from "@t3tools/contracts";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- Effect's Digest would make every toolchain caller provide it for a dev-only tarball hash.
 import * as NodeCrypto from "node:crypto";
 // npm exposes entry files before extraction completes; their presence does not prove a usable tree.
@@ -259,6 +259,19 @@ export const installedArgentEntry = Effect.fn("DeviceToolchain.installedArgentEn
   const spec = yield* argentSpec(devTarball);
   const paths = toolPaths(path, baseDir, spec);
   return (yield* isInstalled(fs, paths, spec.version)) ? paths.entryPath : null;
+});
+
+export const argentToolVersion = Effect.fn("DeviceToolchain.argentToolVersion")(function* (
+  baseDir: string,
+  devTarball: string | undefined,
+) {
+  const { version } = yield* argentSpec(devTarball);
+  const installed = (yield* installedArgentEntry(baseDir, devTarball)) !== null;
+  return {
+    requiredVersion: version,
+    installedVersions: installed ? [version] : [],
+    runningVersion: null,
+  } satisfies DeviceToolVersion;
 });
 
 const isToolInstalled = Effect.fn("DeviceToolchain.isToolInstalled")(function* (

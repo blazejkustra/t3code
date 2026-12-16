@@ -15,6 +15,7 @@ import {
   type DevicePlatform,
   DevicePlatformUnavailableError,
   type DeviceServiceState,
+  type DeviceToolVersion,
   type DeviceSession,
   type DeviceShutdownInput,
   type DeviceSummary,
@@ -42,6 +43,7 @@ import * as Path from "effect/Path";
 import {
   ARGENT_DEV_TARBALL_ENV,
   DeviceToolchainInstallError,
+  argentToolVersion,
   ensureAgentDevice,
   ensureArgent,
   ensureDeviceHub,
@@ -261,6 +263,8 @@ export class DeviceService extends Context.Service<
     readonly argentHolder: (deviceId: DeviceId) => Effect.Effect<ArgentHold | undefined>;
     /** Releases the local launchers bound under a driver other than `driver`, ending their claims. */
     readonly releaseOtherDriverLaunchers: (driver: DeviceAgentDriver) => Effect.Effect<void>;
+    /** Argent's install status when it drives local devices; null under agent-device. */
+    readonly selectedAgentTool: Effect.Effect<DeviceToolVersion | null>;
     readonly state: Effect.Effect<DeviceServiceState>;
     readonly subscribe: Effect.Effect<PubSub.Subscription<DeviceServiceState>, never, Scope.Scope>;
     readonly configure: (
@@ -375,6 +379,7 @@ export interface AgentDeviceLaunchers {
   readonly release?: (launcher: string) => Effect.Effect<void>;
   /** Writes the holds T3 Code gave, by device, for launchers to name the holder. */
   readonly recordHolds?: (holds: Record<string, ArgentHold>) => Effect.Effect<void>;
+  readonly argentTool?: Effect.Effect<DeviceToolVersion | null>;
 }
 
 export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* (
@@ -1685,6 +1690,14 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
         Effect.sync(() => argentHolds.get(deviceId)),
       ),
       releaseOtherDriverLaunchers,
+      selectedAgentTool: readDeviceSettings.pipe(
+        Effect.flatMap((value) =>
+          value.agentDriver === "argent" && launchers?.argentTool
+            ? launchers.argentTool
+            : Effect.succeed(null),
+        ),
+        Effect.orElseSucceed(() => null),
+      ),
       state: SynchronizedRef.get(stateRef).pipe(Effect.map(({ state }) => state)),
       subscribe: PubSub.subscribe(statePubSub),
       configure,
@@ -1807,10 +1820,8 @@ export const make = Effect.gen(function* () {
     );
   const agentCli = installCli(ensureAgentDevice(config.baseDir), "install agent CLI");
   const environment = yield* HostProcess.Environment;
-  const argentCli = installCli(
-    ensureArgent(config.baseDir, environment[ARGENT_DEV_TARBALL_ENV] || undefined),
-    "install Argent",
-  );
+  const devTarball = environment[ARGENT_DEV_TARBALL_ENV] || undefined;
+  const argentCli = installCli(ensureArgent(config.baseDir, devTarball), "install Argent");
   const runLauncher = (launcher: string, script: string, args: ReadonlyArray<string>) =>
     resolveNodeExecutable("Device automation").pipe(
       Effect.flatMap((node) =>
@@ -1904,6 +1915,11 @@ export const make = Effect.gen(function* () {
     // launcher goes either way. Only a failed or timed-out close can leave the device claimed.
     release: (launcher) =>
       isArgentLauncher(launcher) ? releaseArgent(launcher) : releaseAgentDevice(launcher),
+    argentTool: argentToolVersion(config.baseDir, devTarball).pipe(
+      Effect.provideService(FileSystem.FileSystem, fs),
+      Effect.provideService(Path.Path, path),
+      Effect.orElseSucceed(() => null),
+    ),
     recordHolds: (holds) =>
       writeFileStringAtomically({
         filePath: argentHoldsFile(path, config.stateDir),

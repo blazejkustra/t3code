@@ -114,6 +114,12 @@ function holdersNote(holders: ReadonlyArray<string>, failure: string): string {
     : `Threads ${holders.join(", ")} also have this device open and may be driving it. If a command fails with ${failure}, open another device from device_list or wait for those threads.`;
 }
 
+/** Booting an Android AVD replaces its listed name with an adb serial. */
+export const deviceIdNote = (listed: DeviceId, opened: DeviceId): ReadonlyArray<string> =>
+  listed === opened
+    ? []
+    : [`This device's id is now ${opened}; use it for later device tool calls.`];
+
 const minutesSince = (since: number, now: number) =>
   Math.max(0, Math.round((now - since) / 60_000));
 
@@ -434,6 +440,15 @@ const handlers = {
         });
       }
       const hostId = yield* resolveHostId(state.hosts, input?.hostId);
+      const argent = yield* devices.selectedAgentTool;
+      const withDriver = (host: DeviceHostSummary): DeviceHostSummary =>
+        argent && host.id === LOCAL_DEVICE_HOST_ID
+          ? {
+              ...host,
+              agentDeviceInstalled: argent.installedVersions.length > 0,
+              ...(host.tools ? { tools: { ...host.tools, agent: argent } } : {}),
+            }
+          : host;
       const open = state.sessions
         .filter(
           (session) =>
@@ -445,7 +460,9 @@ const handlers = {
         hostStatuses: Object.fromEntries(
           Object.entries(state.hostStatuses).filter(([id]) => !hostId || id === hostId),
         ),
-        hosts: hostId ? state.hosts.filter((host) => host.id === hostId) : state.hosts,
+        hosts: (hostId ? state.hosts.filter((host) => host.id === hostId) : state.hosts).map(
+          withDriver,
+        ),
         devices: hostId
           ? state.devices.filter((device) => device.hostId === hostId)
           : state.devices,
@@ -537,6 +554,7 @@ const handlers = {
         device,
         agentDevice: { command, targetArgs, session: agent.session },
         quickStart: [
+          ...deviceIdNote(target.id, session.deviceId),
           ...(holders.length > 0 && agent.driver !== "argent"
             ? [holdersNote(holders, "DEVICE_IN_USE")]
             : []),

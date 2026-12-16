@@ -9,7 +9,7 @@ import { describe, expect, it } from "@effect/vitest";
 
 import { type ArgentClaimOutcome, argentClaimOutcome } from "../../../device/Argent.ts";
 import type * as DeviceService from "../../../device/DeviceService.ts";
-import { argentQuickStart, resolveHostId } from "./handlers.ts";
+import { argentQuickStart, deviceIdNote, resolveHostId } from "./handlers.ts";
 
 const hosts = [
   { id: "local", label: "This machine" },
@@ -102,5 +102,14 @@ describe("Argent quick start", () => {
     expect(flow("0.38.1-next.77")).not.toContain("--ref");
     expect(flow("0.39.0")).toContain("gesture-tap --ref e3 --diff");
     expect(flow("0.39.0")).not.toContain("--x 0.5");
+  });
+});
+
+describe("device ids", () => {
+  it("tells the agent the new id of a booted Android AVD", () => {
+    expect(deviceIdNote(DeviceId.make("MDN-android"), DeviceId.make("emulator-5554"))).toEqual([
+      "This device's id is now emulator-5554; use it for later device tool calls.",
+    ]);
+    expect(deviceIdNote(DeviceId.make("UDID-1"), DeviceId.make("UDID-1"))).toEqual([]);
   });
 });
