@@ -1,4 +1,6 @@
 import type { DeviceToolVersions } from "@t3tools/contracts";
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Effect's Digest would make every toolchain caller provide it for a dev-only tarball hash.
+import * as NodeCrypto from "node:crypto";
 // npm exposes entry files before extraction completes; their presence does not prove a usable tree.
 import * as Duration from "effect/Duration";
 import { directoryCandidateNames } from "@t3tools/shared/directoryEntries";
@@ -73,11 +75,27 @@ const AGENT_DEVICE_SPEC: ToolSpec = {
   entry: ["bin", "agent-device.mjs"],
 };
 
-const argentSpec = (devTarball: string | undefined): ToolSpec => ({
-  name: ARGENT_PACKAGE,
-  version: devTarball ? "dev" : DEVICE_TOOL_VERSIONS[ARGENT_PACKAGE],
-  entry: ["dist", "cli.js"],
-  ...(devTarball ? { source: devTarball } : {}),
+/** A dev tarball installs under a hash of its contents, so a rebuilt tarball installs again. */
+const argentSpec = Effect.fn("DeviceToolchain.argentSpec")(function* (
+  devTarball: string | undefined,
+) {
+  const spec: ToolSpec = {
+    name: ARGENT_PACKAGE,
+    version: DEVICE_TOOL_VERSIONS[ARGENT_PACKAGE],
+    entry: ["dist", "cli.js"],
+  };
+  if (!devTarball) return spec;
+  const fs = yield* FileSystem.FileSystem;
+  const contents = yield* fs
+    .readFile(devTarball)
+    .pipe(
+      Effect.mapError(
+        (cause) =>
+          new DeviceToolchainInstallError({ tool: ARGENT_PACKAGE, step: "read tarball", cause }),
+      ),
+    );
+  const hash = NodeCrypto.createHash("sha256").update(contents).digest("hex").slice(0, 12);
+  return { ...spec, version: `dev-${hash}`, source: devTarball };
 });
 
 const toolPaths = (path: Path.Path, baseDir: string, spec: ToolSpec): DeviceToolPaths => {
@@ -226,7 +244,7 @@ export const ensureArgent = Effect.fn("DeviceToolchain.ensureArgent")(function* 
   devTarball: string | undefined,
 ) {
   const path = yield* Path.Path;
-  const spec = argentSpec(devTarball);
+  const spec = yield* argentSpec(devTarball);
   return yield* installLock.withPermit(installTool(spec, toolPaths(path, baseDir, spec)));
 });
 
@@ -237,7 +255,7 @@ export const installedArgentEntry = Effect.fn("DeviceToolchain.installedArgentEn
 ) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const spec = argentSpec(devTarball);
+  const spec = yield* argentSpec(devTarball);
   const paths = toolPaths(path, baseDir, spec);
   return (yield* isInstalled(fs, paths, spec.version)) ? paths.entryPath : null;
 });
