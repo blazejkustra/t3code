@@ -36,6 +36,7 @@ import {
 import { extractPng } from "@t3tools/shared/png";
 import { SshCommandError } from "@t3tools/ssh/errors";
 import * as FileSystem from "effect/FileSystem";
+import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import { resolveNodeExecutable, nodeRuntimeUnavailableMessage } from "@t3tools/shared/nodeRuntime";
 import * as Path from "effect/Path";
 import {
@@ -45,7 +46,13 @@ import {
   ensureArgent,
   ensureDeviceHub,
 } from "./DeviceToolchain.ts";
-import { type ArgentClaimOutcome, bindArgentLauncher, isArgentLauncher } from "./Argent.ts";
+import {
+  type ArgentClaimOutcome,
+  type ArgentHold,
+  argentHoldsFile,
+  bindArgentLauncher,
+  isArgentLauncher,
+} from "./Argent.ts";
 import {
   agentDeviceCloseOutcome,
   bindAgentDeviceLauncher,
@@ -60,6 +67,7 @@ import {
 } from "./AgentDeviceTarget.ts";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
+import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -237,14 +245,20 @@ export class DeviceService extends Context.Service<
       readonly driver?: "argent" | undefined;
     }) => Effect.Effect<Option.Option<string>, DeviceError>;
     /**
-     * Holds the device for the session behind a bound Argent launcher until it closes.
-     * Null when the session has no Argent launcher.
+     * Holds the device for the session behind a bound Argent launcher until it closes, taking
+     * the hold from `claimant.parentThreadId` if that thread has it. Null when the session has
+     * no Argent launcher. `holder` is the thread T3 Code last gave the hold to.
      */
-    readonly agentClaim: (input: {
-      readonly threadId: ThreadId;
-      readonly hostId: DeviceHostId;
-      readonly deviceId: DeviceId;
-    }) => Effect.Effect<ArgentClaimOutcome | null>;
+    readonly agentClaim: (
+      input: {
+        readonly threadId: ThreadId;
+        readonly hostId: DeviceHostId;
+        readonly deviceId: DeviceId;
+      },
+      claimant: ArgentClaimant,
+    ) => Effect.Effect<ArgentClaim | null>;
+    /** The Argent hold T3 Code last gave on a device, if it still stands. */
+    readonly argentHolder: (deviceId: DeviceId) => Effect.Effect<ArgentHold | undefined>;
     /** Releases the local launchers bound under a driver other than `driver`, ending their claims. */
     readonly releaseOtherDriverLaunchers: (driver: DeviceAgentDriver) => Effect.Effect<void>;
     readonly state: Effect.Effect<DeviceServiceState>;
@@ -335,6 +349,19 @@ interface ServiceState {
   readonly state: DeviceServiceState;
 }
 
+export interface ArgentClaimant {
+  readonly thread: string;
+  readonly parentThreadId: ThreadId | null;
+}
+
+export interface ArgentClaim {
+  readonly outcome: ArgentClaimOutcome;
+  readonly holder: ArgentHold | undefined;
+  /** The thread T3 Code gave this device's hold to before this claim took it. */
+  readonly previous: string | undefined;
+  readonly takenFromParent: boolean;
+}
+
 export interface AgentDeviceLaunchers {
   readonly bind: (input: {
     readonly session: string;
@@ -346,6 +373,8 @@ export interface AgentDeviceLaunchers {
   readonly prune: (live: ReadonlySet<string>) => Effect.Effect<void>;
   /** Ends the agent-device session behind a launcher, which releases its claim on the device. */
   readonly release?: (launcher: string) => Effect.Effect<void>;
+  /** Writes the holds T3 Code gave, by device, for launchers to name the holder. */
+  readonly recordHolds?: (holds: Record<string, ArgentHold>) => Effect.Effect<void>;
 }
 
 export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* (
@@ -416,6 +445,18 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
   const boundLaunchers = new Map<string, string>();
   /** Launchers on a session the host leases to every thread; the host ends it, not a retiring thread. */
   const hostSessionLaunchers = new Set<string>();
+  /** The Argent hold T3 Code last gave on each device. */
+  const argentHolds = new Map<string, ArgentHold>();
+  /** The thread that held each device last, kept after its hold ends. */
+  const lastHolders = new Map<string, Pick<ArgentHold, "threadId" | "thread">>();
+  const saveHolds = Effect.suspend(
+    () => launchers?.recordHolds?.(Object.fromEntries(argentHolds)) ?? Effect.void,
+  );
+  const forgetHolds = (sessions: ReadonlyArray<string>) => {
+    const ended = [...argentHolds].filter(([, hold]) => sessions.includes(hold.session));
+    for (const [deviceId] of ended) argentHolds.delete(deviceId);
+    return ended.length > 0 ? saveHolds : Effect.void;
+  };
   // Binding and pruning read sessions under the lock, so neither acts on a session list the other has outdated.
   // A retired session's agent-device session ends before its launcher goes, and a reopen of the same
   // device waits for the lock, so the close cannot end the reopened session.
@@ -431,6 +472,7 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
       const retired = [...boundLaunchers].filter(([session]) => !live.has(session));
       for (const [session] of retired) boundLaunchers.delete(session);
       const ending = retired.filter(([session]) => !hostSessionLaunchers.delete(session));
+      yield* forgetHolds(retired.map(([session]) => session));
       const release = launchers.release;
       if (release)
         yield* Effect.forEach(ending, ([, launcher]) => release(launcher), {
@@ -456,6 +498,7 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
             if (!launcher || hostSessionLaunchers.has(name) || !launchers?.release) return;
             yield* launchers.release(launcher);
             boundLaunchers.delete(name);
+            yield* forgetHolds([name]);
           }),
         { discard: true },
       ),
@@ -1591,7 +1634,7 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
           }),
         );
       }),
-      agentClaim: Effect.fn("DeviceService.agentClaim")(function* (target) {
+      agentClaim: Effect.fn("DeviceService.agentClaim")(function* (target, claimant) {
         const claim = (yield* currentReadiness(target.hostId))?.claimAgentSession;
         if (!claim) return null;
         const session = yield* agentDeviceSession(
@@ -1603,10 +1646,44 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
         return yield* launcherLock.withPermit(
           Effect.gen(function* () {
             if (!isArgentLauncher(boundLaunchers.get(session) ?? "")) return null;
-            return yield* claim(session, target.deviceId, yield* ownArgentSessions(target));
+            const previous = argentHolds.get(target.deviceId);
+            const fromParent =
+              previous !== undefined &&
+              previous.session !== session &&
+              previous.threadId === claimant.parentThreadId;
+            const outcome = yield* claim(session, target.deviceId, [
+              ...(yield* ownArgentSessions(target)),
+              ...(fromParent ? [previous.session] : []),
+            ]);
+            const last = lastHolders.get(target.deviceId);
+            if (outcome === "held" && previous?.session !== session) {
+              argentHolds.set(target.deviceId, {
+                session,
+                threadId: target.threadId,
+                thread: claimant.thread,
+                since: yield* Clock.currentTimeMillis,
+              });
+              lastHolders.set(target.deviceId, {
+                threadId: target.threadId,
+                thread: claimant.thread,
+              });
+              yield* saveHolds;
+            }
+            return {
+              outcome,
+              holder: outcome === "held" ? undefined : previous,
+              previous:
+                outcome === "held" && last && last.threadId !== target.threadId
+                  ? last.thread
+                  : undefined,
+              takenFromParent: outcome === "held" && fromParent,
+            };
           }),
         );
       }),
+      argentHolder: Effect.fn("DeviceService.argentHolder")((deviceId) =>
+        Effect.sync(() => argentHolds.get(deviceId)),
+      ),
       releaseOtherDriverLaunchers,
       state: SynchronizedRef.get(stateRef).pipe(Effect.map(({ state }) => state)),
       subscribe: PubSub.subscribe(statePubSub),
@@ -1827,6 +1904,16 @@ export const make = Effect.gen(function* () {
     // launcher goes either way. Only a failed or timed-out close can leave the device claimed.
     release: (launcher) =>
       isArgentLauncher(launcher) ? releaseArgent(launcher) : releaseAgentDevice(launcher),
+    recordHolds: (holds) =>
+      writeFileStringAtomically({
+        filePath: argentHoldsFile(path, config.stateDir),
+        contents: JSON.stringify(holds),
+      }).pipe(
+        Effect.provideService(FileSystem.FileSystem, fs),
+        Effect.provideService(Path.Path, path),
+        Effect.tapError((cause) => Effect.logWarning("Could not record Argent holds", { cause })),
+        Effect.ignore,
+      ),
   };
   const probeContext =
     yield* Effect.context<Effect.Services<ReturnType<typeof SshDeviceHost.probe>>>();

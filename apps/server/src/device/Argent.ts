@@ -14,6 +14,20 @@ export const argentHomeDir = (path: Path.Path, stateDir: string) =>
 export const argentServerFile = (path: Path.Path, stateDir: string) =>
   path.join(argentHomeDir(path, stateDir), "server.json");
 
+/** Where T3 Code records which thread it gave each device's hold to, by udid; launchers read it. */
+export const argentHoldsFile = (path: Path.Path, stateDir: string) =>
+  path.join(argentHomeDir(path, stateDir), "holds.json");
+
+export const ARGENT_HOLD_IDLE_MINUTES = 60;
+
+export interface ArgentHold {
+  readonly session: string;
+  readonly threadId: string;
+  /** The holding thread as agents read it: its title and id. */
+  readonly thread: string;
+  readonly since: number;
+}
+
 export const ArgentServerFile = Schema.Struct({
   url: Schema.String,
   token: Schema.String,
@@ -54,6 +68,7 @@ const launcherSource = (
   input: {
     readonly entryPath: string;
     readonly serverFile: string;
+    readonly holdsFile: string;
     readonly home: string;
     readonly session: string;
     readonly udid: string;
@@ -159,9 +174,24 @@ const env = {
   ARGENT_UDID: boundUdid,
   ARGENT_DISABLE_UPDATE_CHECK: "1",
 };
-const child = spawn(${JSON.stringify(node)}, [entry, ...command], { stdio: "inherit", env });
+function recordedHold() {
+  try { return JSON.parse(readFileSync(${JSON.stringify(input.holdsFile)}, "utf8"))[boundUdid]; } catch { return undefined; }
+}
+function holderNote(stderr) {
+  const hold = recordedHold();
+  if (!hold || hold.session === env.ARGENT_SESSION || !stderr.includes("held by another Argent session")) return undefined;
+  const minutes = Math.round((Date.now() - hold.since) / 60000);
+  return "T3 Code last gave this device's hold to thread " + hold.thread + " " + minutes + " min ago. That thread frees it with release-device or device_close; T3 Code also frees it once that thread is idle and another thread calls device_open.";
+}
+let stderr = "";
+const child = spawn(${JSON.stringify(node)}, [entry, ...command], { stdio: ["inherit", "inherit", "pipe"], env });
+child.stderr.on("data", chunk => { process.stderr.write(chunk); stderr = (stderr + chunk).slice(-4096); });
 child.on("error", error => { console.error(error.message); process.exitCode = 1; });
-child.on("exit", code => { process.exitCode = code ?? 1; });
+child.on("close", code => {
+  const note = holderNote(stderr);
+  if (note) console.error(note);
+  process.exitCode = code ?? 1;
+});
 for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(signal, () => child.kill(signal));
 `;
 
@@ -181,6 +211,7 @@ export const bindArgentLauncher = Effect.fn("Argent.bindLauncher")(function* (in
       launcherSource(node, {
         entryPath: input.entryPath,
         serverFile: argentServerFile(path, input.stateDir),
+        holdsFile: argentHoldsFile(path, input.stateDir),
         home: argentHomeDir(path, input.stateDir),
         session: input.session,
         udid: input.udid,

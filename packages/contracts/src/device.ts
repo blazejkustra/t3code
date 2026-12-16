@@ -683,6 +683,7 @@ export type DeviceToolTargetInput = typeof DeviceToolTargetInput.Type;
 
 export const DeviceToolScreenshotResult = Schema.Struct({
   device: DeviceSummary,
+  heldBy: Schema.optional(Schema.String),
   screenshot: Schema.Struct({
     mimeType: Schema.Literal("image/png"),
     data: Schema.String,

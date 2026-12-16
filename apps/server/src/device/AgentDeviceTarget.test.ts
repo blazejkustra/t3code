@@ -17,7 +17,7 @@ import {
   ensureAgentDeviceShim,
   pruneAgentDeviceLaunchers,
 } from "./AgentDeviceShim.ts";
-import { argentServerFile, bindArgentLauncher } from "./Argent.ts";
+import { argentHoldsFile, argentServerFile, bindArgentLauncher } from "./Argent.ts";
 import {
   agentDeviceConfigPath,
   agentDeviceSession,
@@ -347,6 +347,39 @@ exec '${process.execPath.replaceAll("'", "'\"'\"'")}' "$@"
         Effect.provideService(HostProcess.ExecutablePath, process.execPath),
         Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
       ),
+  );
+
+  it.effect("names the thread T3 Code gave the device's hold to when a command is refused", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const { dir, launch } = yield* bindTestArgent(
+        `if (process.argv.includes("tap")) { console.error("Device UDID-1 is held by another Argent session until that session calls release-device"); process.exit(1); }`,
+      );
+      yield* fs.writeFileString(
+        argentHoldsFile(path, dir),
+        JSON.stringify({
+          "UDID-1": {
+            session: "t3-parent",
+            threadId: "thread:parent",
+            thread: "'Parent' (threadId thread:parent)",
+            since: 0,
+          },
+        }),
+      );
+      yield* Effect.promise(() =>
+        expect(launch(["tap"])).rejects.toThrow(
+          /T3 Code last gave this device's hold to thread 'Parent' \(threadId thread:parent\) \d+ min ago\./,
+        ),
+      );
+      const { stderr } = yield* Effect.promise(() => launch(["describe"]));
+      expect(stderr).toBe("");
+    }).pipe(
+      Effect.scoped,
+      Effect.provideService(HostProcess.IsExecutable, false),
+      Effect.provideService(HostProcess.ExecutablePath, process.execPath),
+      Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+    ),
   );
 
   it("tells a released session from a close that failed or timed out", () => {

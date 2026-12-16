@@ -7,7 +7,8 @@ import {
 import * as Effect from "effect/Effect";
 import { describe, expect, it } from "@effect/vitest";
 
-import { argentClaimOutcome } from "../../../device/Argent.ts";
+import { type ArgentClaimOutcome, argentClaimOutcome } from "../../../device/Argent.ts";
+import type * as DeviceService from "../../../device/DeviceService.ts";
 import { argentQuickStart, resolveHostId } from "./handlers.ts";
 
 const hosts = [
@@ -45,32 +46,56 @@ describe("Argent quick start", () => {
     booted: true,
     physical: false,
   };
-  const quickStart = (claim: Parameters<typeof argentQuickStart>[2], holders: Array<string>) =>
-    argentQuickStart(device, "/targets/t3-a/argent", claim, holders, "darwin", "0.38.0");
+  const quickStart = (
+    claim: Parameters<typeof argentQuickStart>[2],
+    holders: Array<string> = [],
+    now = 0,
+  ) => argentQuickStart(device, "/targets/t3-a/argent", claim, holders, "darwin", "0.38.0", now);
+  const claim = (outcome: ArgentClaimOutcome, rest: Partial<DeviceService.ArgentClaim> = {}) => ({
+    outcome,
+    holder: undefined,
+    previous: undefined,
+    takenFromParent: false,
+    ...rest,
+  });
 
-  it("names the holding thread and says to reopen before waiting when the device is in use", () => {
-    const text = quickStart("in-use", ["thread-b"]);
+  it("names the thread last given the hold, how long ago, and how a hold ends", () => {
+    const text = quickStart(
+      claim("in-use", {
+        holder: {
+          session: "t3-b",
+          threadId: "thread:delegated-task:b",
+          thread: "'Search' (threadId thread:delegated-task:b)",
+          since: 0,
+        },
+      }),
+      [],
+      12 * 60_000,
+    );
     expect(text).toContain(
-      'Thread thread-b also has this device open and may be driving it. If a command fails with "is in use by another Argent session" or "is held by another Argent session"',
+      "T3 Code last gave this device's hold to thread 'Search' (threadId thread:delegated-task:b), 12 min ago. A thread keeps its hold until it runs release-device or device_close",
     );
-    expect(text).not.toContain("DEVICE_IN_USE");
-    expect(text.indexOf("Call device_open again first")).toBeGreaterThan(-1);
-    expect(text.indexOf("Call device_open again first")).toBeLessThan(
-      text.indexOf("claim-device --hold --waitSeconds 90"),
+  });
+
+  it("tells a child that took its parent's hold to restart the app before verifying", () => {
+    const text = quickStart(
+      claim("held", { previous: "'Parent' (threadId thread:p)", takenFromParent: true }),
     );
-    expect(quickStart("held", ["thread-b"])).not.toContain("thread-b");
+    expect(text).toContain("moved this device's hold from your parent thread 'Parent'");
+    expect(text).toContain("restart-app --bundleId <id> before you verify");
+    expect(text).toContain("Argent drops a hold after 60 min without a command");
   });
 
   it("treats an Argent without claim-device as unable to reserve devices", () => {
     expect(argentClaimOutcome(404)).toBe("unsupported");
-    const text = quickStart(argentClaimOutcome(404), []);
+    const text = quickStart(claim(argentClaimOutcome(404)));
     expect(text).toContain("This Argent version cannot reserve devices");
     expect(text).not.toContain("claim-device");
   });
 
   it("shows the coordinate flow until the installed Argent has element refs", () => {
     const flow = (version: string) =>
-      argentQuickStart(device, "/targets/t3-a/argent", "held", [], "darwin", version);
+      argentQuickStart(device, "/targets/t3-a/argent", claim("held"), [], "darwin", version, 0);
     expect(flow("0.38.0")).toContain("gesture-tap --x 0.5 --y 0.9");
     expect(flow("0.38.0")).not.toContain("--ref");
     expect(flow("0.38.0")).not.toContain("list-apps");
