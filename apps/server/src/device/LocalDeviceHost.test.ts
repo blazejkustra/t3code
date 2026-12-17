@@ -395,6 +395,31 @@ describe("Argent server", () => {
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
+  it.effect("stops a server through every Argent install, an older pin's included", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const { host, baseDir } = yield* agentFixture(() => Effect.succeed(processOutput(0)));
+      const older = `${baseDir}/tools/@swmansion/argent/0.38.0`;
+      const olderDist = `${older}/node_modules/@swmansion/argent/dist`;
+      yield* fs.makeDirectory(olderDist, { recursive: true });
+      yield* fs.writeFileString(`${olderDist}/cli.js`, "");
+      yield* fs.writeFileString(
+        `${olderDist}/client.js`,
+        FAKE_ARGENT_SDK.replace('"stopServer"', '"stopServer 0.38.0"'),
+      );
+      yield* fs.writeFileString(`${older}/.install-complete`, "0.38.0");
+      yield* fs.makeDirectory(argentHome(baseDir), { recursive: true });
+      yield* host.stop;
+      expect(argentCalls).toHaveLength(2);
+      expect(argentCalls).toEqual(
+        expect.arrayContaining([
+          ["stopServer", argentHome(baseDir)],
+          ["stopServer 0.38.0", argentHome(baseDir)],
+        ]),
+      );
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
   it.effect("lets a start that T3 Code interrupts finish, so quitting stops that server", () =>
     Effect.gen(function* () {
       const startRequested = yield* Deferred.make<void>();

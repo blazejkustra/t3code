@@ -58,11 +58,11 @@ import {
   isDeviceHubInstalled,
   deviceToolVersions,
   AGENT_DEVICE_VERSION,
-  ARGENT_DEV_TARBALL_ENV,
   DEVICE_HUB_VERSION,
   ensureArgent,
   installedAgentDeviceEntry,
-  installedArgentEntry,
+  installedArgentEntries,
+  isArgentInstalled,
 } from "./DeviceToolchain.ts";
 
 const HUB_READY_TIMEOUT_MS = 30_000;
@@ -800,10 +800,6 @@ export const make = Effect.fn("LocalDeviceHost.make")(function* () {
   );
 
   const argentHome = argentHomeDir(path, config.stateDir);
-  const argentDevTarball =
-    ServerConfig.telemetryChannel === "dev"
-      ? environment[ARGENT_DEV_TARBALL_ENV] || undefined
-      : undefined;
   const argentEnvironment = currentHostEnvironment.pipe(
     Effect.map((env): NodeJS.ProcessEnv => ({
       ...env,
@@ -835,17 +831,26 @@ export const make = Effect.fn("LocalDeviceHost.make")(function* () {
       ),
   });
 
-  // Argent records its server in its home, so this also stops one an earlier T3 Code left running.
+  // Argent records a server under the install that started it, so stopping goes through every
+  // install, which also stops one that an earlier T3 Code on an older pin left running.
   const stopArgentServer = Effect.gen(function* () {
     if (!(yield* fs.exists(argentHome))) return;
-    const entryPath = yield* installedArgentEntry(config.baseDir, argentDevTarball);
-    if (!entryPath) return;
-    const client = yield* makeArgentClient({ entryPath, homeDir: argentHome });
-    yield* client.stop;
+    const entries = yield* installedArgentEntries(config.baseDir);
+    yield* Effect.forEach(
+      entries,
+      (entryPath) =>
+        makeArgentClient({ entryPath, homeDir: argentHome }).pipe(
+          Effect.flatMap((client) => client.stop),
+          Effect.tapError((cause) =>
+            Effect.logWarning("Could not stop the Argent server", { entryPath, cause }),
+          ),
+          Effect.ignore,
+        ),
+      { discard: true },
+    );
   }).pipe(
     Effect.provideService(FileSystem.FileSystem, fs),
     Effect.provideService(Path.Path, path),
-    Effect.tapError((cause) => Effect.logWarning("Could not stop the Argent server", { cause })),
     Effect.ignore,
   );
 
@@ -855,13 +860,12 @@ export const make = Effect.fn("LocalDeviceHost.make")(function* () {
   ): Effect.fn.Return<RunningArgent, DeviceHost.DeviceHostError> {
     const failed = (step: string) => (cause: unknown) =>
       new DeviceHost.DeviceHostError({ hostId, step, cause });
-    const installed = yield* installedArgentEntry(config.baseDir, argentDevTarball).pipe(
+    const installed = yield* isArgentInstalled(config.baseDir).pipe(
       Effect.provideService(FileSystem.FileSystem, fs),
       Effect.provideService(Path.Path, path),
-      Effect.mapError(failed("installing Argent")),
     );
     if (!installed) yield* onPhase("installing", "Installing Argent.");
-    const tool = yield* ensureArgent(config.baseDir, argentDevTarball).pipe(
+    const tool = yield* ensureArgent(config.baseDir).pipe(
       Effect.provideService(FileSystem.FileSystem, fs),
       Effect.provideService(Path.Path, path),
       Effect.provideService(ProcessRunner.ProcessRunner, runner),
@@ -873,6 +877,7 @@ export const make = Effect.fn("LocalDeviceHost.make")(function* () {
     )
       return running.argent;
     yield* onPhase("starting");
+    yield* stopArgentServer;
     yield* fs
       .makeDirectory(argentHome, { recursive: true, mode: 0o700 })
       .pipe(Effect.mapError(failed("preparing Argent's home")));
@@ -904,6 +909,11 @@ export const make = Effect.fn("LocalDeviceHost.make")(function* () {
     }).pipe(
       Effect.provideService(Path.Path, path),
       Effect.mapError(failed("loading Argent's SDK")),
+    );
+    yield* pruneLocalDeviceTools(config.baseDir, running.hub.nodePath, "argent").pipe(
+      Effect.provideService(Path.Path, path),
+      Effect.provideService(ProcessRunner.ProcessRunner, runner),
+      Effect.ignore,
     );
     const endpoint: DeviceHost.AgentDeviceEndpoint = {
       baseUrl: started.value.url,
