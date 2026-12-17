@@ -341,9 +341,8 @@ const pickDevice = Effect.fn("handlers.pickDevice")(function* (
   return candidates.find((device) => device.booted) ?? candidates[0]!;
 });
 
-/** A thread as agents name it; t3_thread_read takes the id as printed. */
 const threadLabel = (thread: { readonly id: ThreadId; readonly title: string }) =>
-  `'${slicePrefix(thread.title, 64)}' (threadId ${thread.id})`;
+  `'${slicePrefix(thread.title, 64)}' (${thread.id})`;
 
 /**
  * agent-device refuses a device another session holds, and a thread keeps its session after its
@@ -366,7 +365,7 @@ const settleClaims = Effect.fn("handlers.settleClaims")(function* (opened: {
       Effect.option,
       Effect.map((shell) => {
         const thread = Option.getOrUndefined(shell);
-        holder = thread ? threadLabel(thread) : `threadId ${claim.threadId}`;
+        holder = thread ? threadLabel(thread) : claim.threadId;
         return (
           Option.isSome(shell) &&
           (!thread ||
@@ -395,7 +394,7 @@ const argentClaimant = Effect.fn("handlers.argentClaimant")(function* (threadId:
   const threads = yield* ThreadManagementService.ThreadManagementService;
   const shell = Option.getOrUndefined(yield* threads.getThreadShell(threadId).pipe(Effect.option));
   return {
-    thread: shell ? threadLabel(shell) : `threadId ${threadId}`,
+    thread: shell ? threadLabel(shell) : threadId,
     parentThreadId:
       shell?.lineage.relationshipToParent === "subagent" ? shell.lineage.parentThreadId : null,
   };
@@ -530,7 +529,7 @@ const handlers = {
         device,
         agentDevice: { command, targetArgs, session: agent.session },
         quickStart: [
-          ...deviceIdNote(target.id, session.deviceId),
+          ...(agent.driver === "argent" ? deviceIdNote(target.id, session.deviceId) : []),
           ...(holders.length > 0 && agent.driver !== "argent"
             ? [holdersNote(holders, "DEVICE_IN_USE")]
             : []),
