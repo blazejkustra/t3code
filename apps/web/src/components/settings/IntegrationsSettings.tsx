@@ -913,6 +913,9 @@ function DeviceIntegrationControls({
   const { scope, environments, connectedEnvironments } = useSettingsScope();
   const updateSettings = useUpdateScopedSettings();
   const projectScope = scope.kind === "project" || scope.kind === "checkout";
+  const driver = useScopedSettings((settings) => settings.deviceAgentDriver);
+  const driverMixed = useScopedSettingsMixed(["deviceAgentDriver"]);
+  const argentDriver = !projectScope && !driverMixed && driver === "argent";
   const anyHubEnabled = connectedEnvironments.some(
     (environment) => environment.serverConfig?.settings.enableDeviceSupport,
   );
@@ -1062,14 +1065,18 @@ function DeviceIntegrationControls({
         serverScoped
         settingKeys={["enableAgentDeviceAccess"]}
         description={
-          <T>
-            New agent sessions can open and drive these devices. agent-device:{" "}
-            <DeviceToolVersions
-              action={versionActions("agent")}
-              kind="agent"
-              tools={state.hosts.find((host) => host.kind === "local")?.tools}
-            />
-          </T>
+          argentDriver ? (
+            <T>New agent sessions can open and drive these devices.</T>
+          ) : (
+            <T>
+              New agent sessions can open and drive these devices. agent-device:{" "}
+              <DeviceToolVersions
+                action={versionActions("agent")}
+                kind="agent"
+                tools={state.hosts.find((host) => host.kind === "local")?.tools}
+              />
+            </T>
+          )
         }
         control={
           <>
