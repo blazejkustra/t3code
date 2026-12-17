@@ -1,3 +1,4 @@
+import { ensureDeviceDirectory } from "./DeviceDirectory.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { resolveNodeExecutable } from "@t3tools/shared/nodeRuntime";
 import * as Effect from "effect/Effect";
@@ -240,6 +241,7 @@ child.on("exit", code => { process.exitCode = code ?? 1; });
 
 /** Writes `<command>-launcher.mjs` into `dir` and returns the `command` executable agents run. */
 export const writeLauncher = Effect.fn("AgentDeviceShim.writeLauncher")(function* (input: {
+  readonly stateDir: string;
   readonly dir: string;
   readonly command: string;
   readonly source: (node: string) => string;
@@ -249,7 +251,7 @@ export const writeLauncher = Effect.fn("AgentDeviceShim.writeLauncher")(function
   const platform = yield* HostProcess.Platform;
   const node = yield* resolveNodeExecutable("Device automation");
   const stale = staleRuntime(input.command);
-  yield* fs.makeDirectory(input.dir, { recursive: true });
+  yield* ensureDeviceDirectory(input.stateDir, input.dir);
   const launcherPath = path.join(input.dir, `${input.command}-launcher.mjs`);
   yield* fs.writeFileString(launcherPath, input.source(node));
   if (platform === "win32") {
@@ -273,6 +275,7 @@ export const ensureAgentDeviceShim = Effect.fn("AgentDeviceShim.ensure")(functio
   const path = yield* Path.Path;
   const shimDir = path.join(input.stateDir, SHIM_DIR);
   yield* writeLauncher({
+    stateDir: input.stateDir,
     dir: shimDir,
     command: "agent-device",
     source: (node) => launcherSource(node, input.entryPath, []),
@@ -292,6 +295,7 @@ export const bindAgentDeviceLauncher = Effect.fn("AgentDeviceShim.bind")(functio
 }) {
   const path = yield* Path.Path;
   return yield* writeLauncher({
+    stateDir: input.stateDir,
     dir: path.join(input.stateDir, TARGETS_DIR, input.session),
     command: "agent-device",
     source: (node) => launcherSource(node, input.entryPath, input.targetArgs),

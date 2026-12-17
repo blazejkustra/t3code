@@ -216,6 +216,7 @@ export const bindArgentLauncher = Effect.fn("Argent.bindLauncher")(function* (in
 }) {
   const path = yield* Path.Path;
   return yield* writeLauncher({
+    stateDir: input.stateDir,
     dir: path.join(input.stateDir, TARGETS_DIR, input.session),
     command: "argent",
     source: (node) =>
