@@ -16,9 +16,8 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-import { ARGENT_HOLD_IDLE_MINUTES, argentHasElementRefs } from "../../../device/Argent.ts";
+import { ARGENT_HOLD_IDLE_MINUTES } from "../../../device/Argent.ts";
 import * as DeviceService from "../../../device/DeviceService.ts";
-import { ARGENT_VERSION } from "../../../device/DeviceToolchain.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
 import { threadWorkspaceRoot } from "../../../project/threadWorkspaceRoot.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
@@ -150,8 +149,6 @@ function argentClaimNote(
           : "Another Argent session is using this device.",
         `Call device_open again once that thread is idle, ask its owner to release it, run ${executable} claim-device --hold --waitSeconds 90 to wait for it, or open another device from device_list.`,
       ].join(" ");
-    case "unsupported":
-      return "This Argent version cannot reserve devices, so another thread may take this device over while you drive it.";
     case "failed":
       return `T3 Code could not hold this device for this thread. Run ${executable} claim-device --hold before driving it.`;
     default:
@@ -159,32 +156,18 @@ function argentClaimNote(
   }
 }
 
-/** The commands of the pinned Argent 0.38.0, which has no refs, list-apps, alert or device logs. */
-const ARGENT_COORDINATE_COMMANDS = [
+const ARGENT_COMMANDS = [
+  "list-apps",
   "launch-app --bundleId <bundle-or-package-id>  # restart-app relaunches it",
   "open-url --url <deep-link-url>",
-  "describe  # element tree; each element ends with its tap point @(x,y)",
+  "describe  # element tree, system dialogs included; each element ends with its tap point @(x,y)",
   "gesture-tap --x 0.5 --y 0.9  # x and y from the @(x,y) describe printed",
   'fill --text "text"  # types into the focused field: tap the field first',
   "settings-permissions --action grant --permission camera --bundleId <id>",
   "screenshot",
   "screen-recording-start  # then screen-recording-stop",
-  "reinstall-app --bundleId <id> --appPath <path-to-.app-or-.apk>",
-];
-
-const ARGENT_REF_COMMANDS = [
-  "list-apps",
-  "launch-app --bundleId <bundle-or-package-id>  # restart-app relaunches it",
-  "open-url --url <deep-link-url>",
-  "describe  # element tree; a line starting [eN] has ref eN",
-  "gesture-tap --ref e3 --diff  # --diff prints what changed on screen",
-  'fill --ref e5 --text "text"',
-  "alert --action accept",
-  "settings-permissions --action grant --permission camera --bundleId <id>",
-  "screenshot",
-  "screen-recording-start  # then screen-recording-stop",
-  "reinstall-app --bundleId <id> --appPath <path-to-.app-or-.apk>  # uninstall-app removes",
   "device-logs-start --grep <process>  # then device-logs",
+  "reinstall-app --bundleId <id> --appPath <path-to-.app-or-.apk>  # uninstall-app removes",
 ];
 
 export function argentQuickStart(
@@ -193,33 +176,26 @@ export function argentQuickStart(
   claim: DeviceService.ArgentClaim | null,
   holders: ReadonlyArray<string>,
   platform: NodeJS.Platform,
-  argentVersion: string,
   now: number,
 ): string {
   const executable = commandWord(command, platform);
-  const refs = argentHasElementRefs(argentVersion);
   const run = (args: string) => `  ${executable} ${args}`;
   const claimNote = argentClaimNote(claim, executable, now);
   return [
     ...(holders.length > 0 && claim?.outcome !== "held"
-      ? [
-          holdersNote(
-            holders,
-            '"is in use by another Argent session" or "is held by another Argent session"',
-          ),
-        ]
+      ? [holdersNote(holders, "an error naming another Argent session")]
       : []),
     `The user is watching ${device.name} (${device.version}) in the Device panel.`,
     `Drive it with ${executable}, Argent's CLI bound to this device and session, so it needs no --udid and refuses one for another device. Use this exact path; login shells may reset PATH.`,
     ...(claimNote ? [claimNote] : []),
-    "Every app launch, deep link, tap, text entry, alert, setting, screenshot and recording on this device goes through it. Use device_screenshot just to look.",
-    ...(refs ? ARGENT_REF_COMMANDS : ARGENT_COORDINATE_COMMANDS).map(run),
+    "Every app launch, deep link, tap, text entry, system dialog, setting, screenshot and recording on this device goes through it. Use device_screenshot just to look.",
+    ...ARGENT_COMMANDS.map(run),
     ...(device.platform === "ios" && !device.physical
       ? [
-          `System alerts need Argent's accessibility setup, which it applies when it boots the simulator. If describe says it could not verify pre-boot accessibility settings, run ${executable} boot-device --udid ${device.id} --force once; it restarts the simulator.`,
+          `System alerts need Argent's accessibility setup, which it applies when it boots the simulator. If describe says it could not verify pre-boot accessibility settings, run ${executable} boot-device --force once; it restarts the simulator.`,
         ]
       : []),
-    `${refs ? "Prefer refs over coordinates. Refs go stale" : "Tap points go stale"} when the screen changes: run describe again. Run ${executable} <tool> --help for flags, and ${executable} tools to list every tool, such as system-settings, keyboard, gesture-swipe and button.`,
+    `Tap points go stale when the screen changes: run describe again. If describe says the screen is not ready, run it again. Run ${executable} <tool> --help for flags, and ${executable} tools to list every tool, such as system-settings, keyboard, gesture-swipe and button.`,
     DIRECT_TOOLS_NOTE,
     OWN_COMMAND_NOTE,
     BOUND_COMMAND_NOTE,
@@ -565,7 +541,6 @@ const handlers = {
                 claim,
                 holders,
                 platform,
-                ARGENT_VERSION,
                 yield* Clock.currentTimeMillis,
               )
             : agentDeviceQuickStart(

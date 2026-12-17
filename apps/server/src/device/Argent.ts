@@ -1,4 +1,3 @@
-import { compareSemverVersions, parseSemver } from "@t3tools/shared/semver";
 import * as NodeOS from "node:os";
 import * as Effect from "effect/Effect";
 import * as Path from "effect/Path";
@@ -234,10 +233,3 @@ export const argentClaimOutcome = (status: number): ArgentClaimOutcome => {
   if (status === 404) return "unsupported";
   return "failed";
 };
-
-/** The newest Argent release without element refs; update it when the pin moves to one with them. */
-const LAST_ARGENT_WITHOUT_REFS = "0.38.1-next.77";
-
-/** Whether this Argent prints [eN] refs and takes gesture-tap --ref, fill --ref and --diff; such versions also have list-apps, alert and device logs. */
-export const argentHasElementRefs = (version: string) =>
-  parseSemver(version) !== null && compareSemverVersions(version, LAST_ARGENT_WITHOUT_REFS) > 0;
