@@ -27,6 +27,10 @@ Enable **Settings → Devices → Agents can use devices** so agents can drive d
 
 When an agent opens a device, it floats over chat by default (disable **Settings → Browser → Auto-show floating preview** to open in the right panel instead). On mobile, tap the device button above the composer to watch and interact.
 
+### Argent
+
+To have agents drive this machine's simulators and emulators with [Argent](https://docs.swmansion.com/argent/) instead of `agent-device`, choose **Argent** in **Settings → Devices → Device driver**. T3 Code installs Argent the first time an agent opens a device. A thread holds the device it opens until it calls `device_close` or sits idle while another thread opens it; until then, other threads are told which thread has it. EAS, Simlock and SSH hosts always use `agent-device`. Switching the driver ends agents' device sessions on this machine, so agents call `device_open` again.
+
 ## Remote connections
 
 Device video streams through the environment server (works over LAN, Tailscale, and T3 Connect). Live video requires HTTPS or `localhost`—plain HTTP remote origins fall back to still images on iOS and disable video on Android (except Expo Simulators).
