@@ -13,10 +13,9 @@ import {
 import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
 import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import * as HostProcess from "@t3tools/shared/HostProcess";
-import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-import { ARGENT_HOLD_IDLE_MINUTES } from "../../../device/Argent.ts";
+import { ARGENT_HOLD_IDLE_MINUTES, type ArgentClaimOutcome } from "../../../device/Argent.ts";
 import * as DeviceService from "../../../device/DeviceService.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
 import { threadWorkspaceRoot } from "../../../project/threadWorkspaceRoot.ts";
@@ -107,47 +106,19 @@ const OWN_COMMAND_NOTE =
 const BOUND_COMMAND_NOTE =
   "The command is removed when the device closes or T3 Code restarts. If it is missing, call device_open again.";
 
-function holdersNote(holders: ReadonlyArray<string>, failure: string): string {
-  return holders.length === 1
-    ? `Thread ${holders[0]} also has this device open and may be driving it. If a command fails with ${failure}, open another device from device_list or wait for that thread.`
-    : `Threads ${holders.join(", ")} also have this device open and may be driving it. If a command fails with ${failure}, open another device from device_list or wait for those threads.`;
-}
-
-/** Booting an Android AVD replaces its listed name with an adb serial. */
-const deviceIdNote = (listed: DeviceId, opened: DeviceId): ReadonlyArray<string> =>
-  listed === opened
-    ? []
-    : [`This device's id is now ${opened}; use it for later device tool calls.`];
-
-const minutesSince = (since: number, now: number) =>
-  Math.max(0, Math.round((now - since) / 60_000));
-
 function argentClaimNote(
-  claim: DeviceService.ArgentClaim | null,
+  outcome: ArgentClaimOutcome | null,
+  holders: ReadonlyArray<string>,
   executable: string,
-  now: number,
 ): string | null {
-  switch (claim?.outcome) {
+  switch (outcome) {
     case "held":
-      return [
-        ...(claim.previous && claim.takenFromParent
-          ? [
-              `T3 Code moved this device's hold from your parent thread ${claim.previous} to this thread, so its commands on it fail until you release it.`,
-            ]
-          : []),
-        ...(claim.previous
-          ? [
-              `Thread ${claim.previous} drove this device last, so the app may still show its screens and settings. Run ${executable} restart-app --bundleId <id> before you verify.`,
-            ]
-          : []),
-        `This thread holds the device: other threads' commands on it fail until you run ${executable} release-device or device_close, or until this thread is idle when another thread calls device_open. Argent drops a hold after ${ARGENT_HOLD_IDLE_MINUTES} min without a command. A thread you delegate to takes the hold when it opens this device.`,
-      ].join("\n");
+      return `This thread holds the device: other threads' commands on it fail until you run ${executable} release-device or device_close, or until this thread is idle when another thread calls device_open. Argent drops a hold after ${ARGENT_HOLD_IDLE_MINUTES} min without a command.`;
     case "in-use":
       return [
-        claim.holder
-          ? `T3 Code last gave this device's hold to thread ${claim.holder.thread}, ${minutesSince(claim.holder.since, now)} min ago. A thread keeps its hold until it runs release-device or device_close, or until it is idle when another thread calls device_open.`
-          : "Another Argent session is using this device.",
-        `Call device_open again once that thread is idle, ask its owner to release it, run ${executable} claim-device --hold --waitSeconds 90 to wait for it, or open another device from device_list.`,
+        "Another Argent session holds this device.",
+        ...(holders.length > 0 ? [`Threads with it open: ${holders.join(", ")}.`] : []),
+        `Call device_open again once that thread is idle, run ${executable} claim-device --hold --waitSeconds 90 to wait for it, or open another device from device_list.`,
       ].join(" ");
     case "failed":
       return `T3 Code could not hold this device for this thread. Run ${executable} claim-device --hold before driving it.`;
@@ -173,23 +144,18 @@ const ARGENT_COMMANDS = [
 function argentQuickStart(
   device: DeviceSummary,
   command: string,
-  claim: DeviceService.ArgentClaim | null,
+  claim: ArgentClaimOutcome | null,
   holders: ReadonlyArray<string>,
   platform: NodeJS.Platform,
-  now: number,
 ): string {
   const executable = commandWord(command, platform);
-  const run = (args: string) => `  ${executable} ${args}`;
-  const claimNote = argentClaimNote(claim, executable, now);
+  const claimNote = argentClaimNote(claim, holders, executable);
   return [
-    ...(holders.length > 0 && claim?.outcome !== "held"
-      ? [holdersNote(holders, "an error naming another Argent session")]
-      : []),
     `The user is watching ${device.name} (${device.version}) in the Device panel.`,
     `Drive it with ${executable}, Argent's CLI bound to this device and session, so it needs no --udid and refuses one for another device. Use this exact path; login shells may reset PATH.`,
     ...(claimNote ? [claimNote] : []),
     "Every app launch, deep link, tap, text entry, system dialog, setting, screenshot and recording on this device goes through it. Use device_screenshot just to look.",
-    ...ARGENT_COMMANDS.map(run),
+    ...ARGENT_COMMANDS.map((args) => `  ${executable} ${args}`),
     ...(device.platform === "ios" && !device.physical
       ? [
           `System alerts need Argent's accessibility setup, which it applies when it boots the simulator. If describe says it could not verify pre-boot accessibility settings, run ${executable} boot-device --force once; it restarts the simulator.`,
@@ -341,9 +307,6 @@ const pickDevice = Effect.fn("handlers.pickDevice")(function* (
   return candidates.find((device) => device.booted) ?? candidates[0]!;
 });
 
-const threadLabel = (thread: { readonly id: ThreadId; readonly title: string }) =>
-  `'${slicePrefix(thread.title, 64)}' (${thread.id})`;
-
 /**
  * agent-device refuses a device another session holds, and a thread keeps its session after its
  * run ends. Releases the claims of threads that are no longer running and returns the rest, which
@@ -365,7 +328,7 @@ const settleClaims = Effect.fn("handlers.settleClaims")(function* (opened: {
       Effect.option,
       Effect.map((shell) => {
         const thread = Option.getOrUndefined(shell);
-        holder = thread ? threadLabel(thread) : claim.threadId;
+        holder = thread ? `'${slicePrefix(thread.title, 64)}' (${thread.id})` : claim.threadId;
         return (
           Option.isSome(shell) &&
           (!thread ||
@@ -390,16 +353,6 @@ const settleClaims = Effect.fn("handlers.settleClaims")(function* (opened: {
   return holders;
 });
 
-const argentClaimant = Effect.fn("handlers.argentClaimant")(function* (threadId: ThreadId) {
-  const threads = yield* ThreadManagementService.ThreadManagementService;
-  const shell = Option.getOrUndefined(yield* threads.getThreadShell(threadId).pipe(Effect.option));
-  return {
-    thread: shell ? threadLabel(shell) : threadId,
-    parentThreadId:
-      shell?.lineage.relationshipToParent === "subagent" ? shell.lineage.parentThreadId : null,
-  };
-});
-
 const toolError = (error: DeviceError | DeviceToolUnavailableError) => error;
 
 const handlers = {
@@ -415,15 +368,6 @@ const handlers = {
         });
       }
       const hostId = yield* resolveHostId(state.hosts, input?.hostId);
-      const argent = yield* devices.selectedAgentTool;
-      const withDriver = (host: DeviceHostSummary): DeviceHostSummary =>
-        argent && host.id === LOCAL_DEVICE_HOST_ID
-          ? {
-              ...host,
-              agentDeviceInstalled: argent.installedVersions.length > 0,
-              ...(host.tools ? { tools: { ...host.tools, agent: argent } } : {}),
-            }
-          : host;
       const open = state.sessions
         .filter(
           (session) =>
@@ -435,9 +379,7 @@ const handlers = {
         hostStatuses: Object.fromEntries(
           Object.entries(state.hostStatuses).filter(([id]) => !hostId || id === hostId),
         ),
-        hosts: (hostId ? state.hosts.filter((host) => host.id === hostId) : state.hosts).map(
-          withDriver,
-        ),
+        hosts: hostId ? state.hosts.filter((host) => host.id === hostId) : state.hosts,
         devices: hostId
           ? state.devices.filter((device) => device.hostId === hostId)
           : state.devices,
@@ -499,19 +441,16 @@ const handlers = {
       const holders = yield* settleClaims(opened);
       const agent = yield* devices.agentTarget(opened);
       const hostKind = after.hosts.find((host) => host.id === device.hostId)?.kind;
-      const targetArgs =
-        agent.driver === "argent"
+      const targetArgs = [
+        ...(agent.agentDeviceId === null
           ? []
-          : [
-              ...(agent.agentDeviceId === null
-                ? []
-                : agentDeviceTargetArgs({ ...device, id: agent.agentDeviceId })),
-              ...agent.args,
-            ];
+          : agentDeviceTargetArgs({ ...device, id: agent.agentDeviceId })),
+        ...agent.args,
+      ];
       const launcher = yield* devices.agentLauncher({
         ...opened,
         targetArgs,
-        driver: agent.driver,
+        argent: agent.argent,
       });
       if (Option.isNone(launcher)) {
         return yield* new DeviceToolUnavailableError({
@@ -520,44 +459,43 @@ const handlers = {
         });
       }
       const command = launcher.value;
-      const claim =
-        agent.driver === "argent"
-          ? yield* devices.agentClaim(opened, yield* argentClaimant(opened.threadId))
-          : null;
-      const platform = yield* HostProcess.Platform;
+      if (agent.argent)
+        return {
+          device,
+          agentDevice: { command, targetArgs, session: agent.session },
+          quickStart: argentQuickStart(
+            device,
+            command,
+            yield* devices.agentClaim(opened),
+            holders,
+            yield* HostProcess.Platform,
+          ),
+        };
       return {
         device,
         agentDevice: { command, targetArgs, session: agent.session },
         quickStart: [
-          ...(agent.driver === "argent" ? deviceIdNote(target.id, session.deviceId) : []),
-          ...(holders.length > 0 && agent.driver !== "argent"
-            ? [holdersNote(holders, "DEVICE_IN_USE")]
+          ...(holders.length > 0
+            ? [
+                holders.length === 1
+                  ? `Thread ${holders[0]} also has this device open and may be driving it. If a command fails with DEVICE_IN_USE, open another device from device_list or wait for that thread.`
+                  : `Threads ${holders.join(", ")} also have this device open and may be driving it. If a command fails with DEVICE_IN_USE, open another device from device_list or wait for those threads.`,
+              ]
             : []),
-          agent.driver === "argent"
-            ? argentQuickStart(
-                device,
-                command,
-                claim,
-                holders,
-                platform,
-                yield* Clock.currentTimeMillis,
-              )
-            : agentDeviceQuickStart(
-                device,
-                [],
-                command,
-                hostKind === "simlock"
-                  ? {
-                      kind: "simlock",
-                      ...(agent.installDirectory
-                        ? { installDirectory: agent.installDirectory }
-                        : {}),
-                    }
-                  : hostKind === "eas"
-                    ? { kind: "eas" }
-                    : undefined,
-                platform,
-              ),
+          agentDeviceQuickStart(
+            device,
+            [],
+            command,
+            hostKind === "simlock"
+              ? {
+                  kind: "simlock",
+                  ...(agent.installDirectory ? { installDirectory: agent.installDirectory } : {}),
+                }
+              : hostKind === "eas"
+                ? { kind: "eas" }
+                : undefined,
+            yield* HostProcess.Platform,
+          ),
         ].join("\n"),
       };
     }).pipe(Effect.mapError(toolError)),
@@ -590,14 +528,8 @@ const handlers = {
         });
       }
       const shot = yield* devices.screenshot(target);
-      const holder = yield* devices.argentHolder(target.deviceId);
       return {
         device: shot.device,
-        ...(holder && holder.threadId !== threadId
-          ? {
-              heldBy: `T3 Code last gave this device's hold to thread ${holder.thread}; this screen may show its work.`,
-            }
-          : {}),
         screenshot: {
           mimeType: "image/png" as const,
           data: Buffer.from(shot.png).toString("base64"),

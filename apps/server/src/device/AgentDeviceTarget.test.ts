@@ -17,7 +17,7 @@ import {
   ensureAgentDeviceShim,
   pruneAgentDeviceLaunchers,
 } from "./AgentDeviceShim.ts";
-import { argentHoldsFile, argentHomeDir, argentServerFile, bindArgentLauncher } from "./Argent.ts";
+import { bindArgentLauncher } from "./Argent.ts";
 import {
   agentDeviceConfigPath,
   agentDeviceSession,
@@ -38,7 +38,7 @@ const listeningPort = Effect.acquireRelease(
   (server) => Effect.promise(() => new Promise<void>((resolve) => server.close(() => resolve()))),
 ).pipe(Effect.map((server) => (server.address() as NodeNet.AddressInfo).port));
 
-/** An Argent tool server that answers T3 Code's reachability check only for the token "secret". */
+/** An Argent tool server that answers the launcher's reachability check only for the token "secret". */
 const argentServer = Effect.acquireRelease(
   Effect.promise(
     () =>
@@ -52,32 +52,6 @@ const argentServer = Effect.acquireRelease(
   ),
   (server) => Effect.promise(() => new Promise<void>((resolve) => server.close(() => resolve()))),
 ).pipe(Effect.map((server) => (server.address() as NodeNet.AddressInfo).port));
-
-const bindTestArgent = (entrySource: string) =>
-  Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem;
-    const path = yield* Path.Path;
-    const dir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-argent-" });
-    const entryPath = path.join(dir, "cli.mjs");
-    yield* fs.writeFileString(entryPath, entrySource);
-    const port = yield* argentServer;
-    const serverFile = argentServerFile(path, dir);
-    yield* fs.makeDirectory(path.dirname(serverFile), { recursive: true });
-    yield* fs.writeFileString(
-      serverFile,
-      JSON.stringify({ url: `http://127.0.0.1:${port}`, token: "secret", entryPath }),
-    );
-    const command = yield* bindArgentLauncher({
-      entryPath,
-      stateDir: dir,
-      session: "t3-a",
-      udid: "UDID-1",
-      simulatorDevicesDir: path.join(dir, "Devices"),
-    });
-    const launch = (args: ReadonlyArray<string>) =>
-      exec(process.execPath, [path.join(path.dirname(command), "argent-launcher.mjs"), ...args]);
-    return { dir, launch };
-  });
 
 describe("host-bound agent commands", () => {
   it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
@@ -231,153 +205,46 @@ exec '${process.execPath.replaceAll("'", "'\"'\"'")}' "$@"
       const entryPath = path.join(dir, "cli.mjs");
       yield* fs.writeFileString(
         entryPath,
-        `const e = process.env; console.log(JSON.stringify({ args: process.argv.slice(2), url: e.ARGENT_TOOLS_URL, token: e.ARGENT_AUTH_TOKEN, session: e.ARGENT_SESSION, udid: e.ARGENT_UDID }));`,
+        `const e = process.env; console.log(JSON.stringify({ args: process.argv.slice(2), url: e.ARGENT_TOOLS_URL, token: e.ARGENT_AUTH_TOKEN, session: e.ARGENT_SESSION, udid: e.ARGENT_UDID, telemetry: e.ARGENT_TELEMETRY }));`,
       );
-      const port = yield* argentServer;
-      const serverFile = argentServerFile(path, dir);
-      const writeServer = (token: string) =>
-        fs
-          .makeDirectory(path.dirname(serverFile), { recursive: true })
-          .pipe(
-            Effect.andThen(
-              fs.writeFileString(
-                serverFile,
-                JSON.stringify({ url: `http://127.0.0.1:${port}`, token, entryPath }),
-              ),
-            ),
-          );
-      yield* writeServer("secret");
-      const command = yield* bindArgentLauncher({
-        entryPath,
-        stateDir: dir,
-        session: "t3-a",
-        udid: "UDID-1",
-      });
+      const url = `http://127.0.0.1:${yield* argentServer}`;
+      const bind = (token: string) =>
+        bindArgentLauncher({
+          entryPath,
+          url,
+          token,
+          stateDir: dir,
+          session: "t3-a",
+          udid: "UDID-1",
+        });
+      const command = yield* bind("secret");
       const launch = (args: ReadonlyArray<string>) =>
         exec(process.execPath, [path.join(path.dirname(command), "argent-launcher.mjs"), ...args]);
-      const result = JSON.parse((yield* Effect.promise(() => launch(["describe"]))).stdout);
-      expect(result).toEqual({
+      const run = (args: ReadonlyArray<string>) =>
+        Effect.promise(() => launch(args)).pipe(Effect.map((output) => JSON.parse(output.stdout)));
+      expect(yield* run(["describe"])).toEqual({
         args: ["run", "describe"],
-        url: `http://127.0.0.1:${port}`,
+        url: `${url}/`,
         token: "secret",
         session: "t3-a",
         udid: "UDID-1",
+        telemetry: "0",
       });
-      const argsFor = (input: ReadonlyArray<string>) =>
-        Effect.promise(() => launch(input)).pipe(
-          Effect.map((output) => JSON.parse(output.stdout).args),
-        );
-      expect(yield* argsFor(["--help"])).toEqual(["tools"]);
-      expect(yield* argsFor(["help", "describe"])).toEqual(["run", "describe", "--help"]);
-      expect(yield* argsFor(["boot-device", "--udid", "udid-1", "--force"])).toEqual([
-        "run",
-        "boot-device",
-        "--udid",
-        "udid-1",
-        "--force",
-      ]);
-      expect(yield* argsFor(["run", "describe", "--udid=UDID-1"])).toEqual([
+      expect((yield* run(["--help"])).args).toEqual(["tools"]);
+      expect((yield* run(["help", "describe"])).args).toEqual(["run", "describe", "--help"]);
+      expect((yield* run(["describe", "--udid=udid-1"])).args).toEqual([
         "run",
         "describe",
-        "--udid=UDID-1",
+        "--udid=udid-1",
       ]);
-      const refusesOtherDevice = (args: ReadonlyArray<string>) =>
-        Effect.promise(() =>
-          expect(launch(args)).rejects.toThrow("This command drives UDID-1 only"),
-        );
-      yield* refusesOtherDevice(["describe", "--udid", "UDID-2"]);
-      yield* refusesOtherDevice(["run", "describe", "--device_id=UDID-2"]);
-      yield* refusesOtherDevice(["describe", "--udid-json", '"UDID-2"']);
-      // A server that does not accept T3 Code's token, such as another process on a reused port.
-      yield* writeServer("stale");
-      yield* Effect.promise(() =>
-        expect(launch(["describe"])).rejects.toThrow("Call device_open again to restart it"),
-      );
-      yield* fs.remove(serverFile);
-      yield* Effect.promise(() =>
-        expect(launch(["describe"])).rejects.toThrow("Call device_open again to start it"),
-      );
-    }).pipe(
-      Effect.scoped,
-      Effect.provideService(HostProcess.IsExecutable, false),
-      Effect.provideService(HostProcess.ExecutablePath, process.execPath),
-      Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
-    ),
-  );
-
-  it.effect.skipIf(HostProcess.Platform.defaultValue() !== "darwin")(
-    "lets --device_id name the bound simulator by an app's logical device id",
-    () =>
-      Effect.gen(function* () {
-        const fs = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        const { dir, launch } = yield* bindTestArgent(
-          "console.log(JSON.stringify(process.argv.slice(2)));",
-        );
-        const groups = path.join(dir, "Devices", "UDID-1", "data", "Containers", "Shared");
-        const caches = path.join(groups, "SystemGroup", "GROUP", "Library", "Caches");
-        yield* fs.makeDirectory(caches, { recursive: true });
-        yield* fs.writeFileString(
-          path.join(caches, "com.apple.lsdidentifiers.plist"),
-          `<?xml version="1.0" encoding="UTF-8"?>
-<plist version="1.0"><dict><key>LSVendors</key><dict><key>BundleID:com.example</key><dict>
-<key>LSApplications</key><array><string>com.example.app</string></array>
-<key>LSVendorIdentifier</key><string>2629D392-8CA3-42F2-9433-7697749CF681</string>
-</dict></dict></dict></plist>`,
-        );
-        const logicalId = "56f8ecbd64c1b486e534c505bf8e98fafe122925";
-        const refused = (args: ReadonlyArray<string>) =>
-          Effect.promise(() =>
-            expect(launch(args)).rejects.toThrow("This command drives UDID-1 only"),
-          );
-        const { stdout } = yield* Effect.promise(() =>
-          launch(["debugger-log-registry", "--device_id", logicalId]),
-        );
-        expect(JSON.parse(stdout)).toEqual([
-          "run",
-          "debugger-log-registry",
-          "--device_id",
-          logicalId,
-        ]);
-        yield* refused(["debugger-log-registry", "--device_id", "b".repeat(40)]);
-        yield* refused(["describe", "--udid", logicalId]);
-      }).pipe(
-        Effect.scoped,
-        Effect.provideService(HostProcess.IsExecutable, false),
-        Effect.provideService(HostProcess.ExecutablePath, process.execPath),
-        Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
-      ),
-  );
-
-  it.effect("names the thread T3 Code gave the device's hold to when a command is refused", () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const { dir, launch } = yield* bindTestArgent(
-        `if (process.argv.includes("tap")) process.exit(1);`,
-      );
-      yield* fs.writeFileString(
-        path.join(dir, "client.js"),
-        `export const getDeviceUsage = async ({ homeDir }) => homeDir === ${JSON.stringify(argentHomeDir(path, dir))} ? [{ id: "udid-1", heldBy: { session: "t3-parent" } }] : [];`,
-      );
-      yield* fs.writeFileString(
-        argentHoldsFile(path, dir),
-        JSON.stringify({
-          "UDID-1": {
-            session: "t3-parent",
-            threadId: "thread:parent",
-            thread: "'Parent' (threadId thread:parent)",
-            since: 0,
-          },
-        }),
-      );
-      yield* Effect.promise(() =>
-        expect(launch(["tap"])).rejects.toThrow(
-          /T3 Code last gave this device's hold to thread 'Parent' \(threadId thread:parent\) \d+ min ago\./,
-        ),
-      );
-      const { stderr } = yield* Effect.promise(() => launch(["describe"]));
-      expect(stderr).toBe("");
+      const refuses = (args: ReadonlyArray<string>, message: string) =>
+        Effect.promise(() => expect(launch(args)).rejects.toThrow(message));
+      yield* refuses(["describe", "--udid", "UDID-2"], "This command drives UDID-1 only");
+      yield* refuses(["describe", "--udid-json", '"UDID-2"'], "This command drives UDID-1 only");
+      yield* refuses(["server", "stop"], "T3 Code runs Argent's server and setup");
+      // A server that no longer accepts this token, as after T3 Code restarts it.
+      yield* bind("stale");
+      yield* refuses(["describe"], "Call device_open again to restart it");
     }).pipe(
       Effect.scoped,
       Effect.provideService(HostProcess.IsExecutable, false),

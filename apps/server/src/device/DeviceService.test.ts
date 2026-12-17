@@ -2228,15 +2228,13 @@ describe("Android boot and stream readiness", () => {
 describe("Argent driver", () => {
   /** A local host whose Argent server gives a device to one session at a time, as Argent does. */
   const argentService = Effect.gen(function* () {
+    const settings = yield* ServerSettings.ServerSettingsService;
     const deviceId = DeviceId.make("ARGENT-UDID");
     let holder: string | undefined;
     let beforeClaim: Effect.Effect<void> = Effect.void;
-    const drivers: Array<string | undefined> = [];
-    const claims: Array<[string, string]> = [];
-    const bound: Array<string | undefined> = [];
+    const agentStops: Array<string> = [];
     const released: Array<string> = [];
-    const hostReleases: Array<[string, string]> = [];
-    const recorded: Array<Record<string, unknown>> = [];
+    const pruned: Array<ReadonlySet<string>> = [];
     const ready: DeviceHost.DeviceHostReady = {
       nodePath: process.execPath,
       hub: { origin: "http://device.test" },
@@ -2261,25 +2259,22 @@ describe("Argent driver", () => {
       },
       run: () => Effect.succeed({ code: 0, stdout: "", stderr: "" }),
       helpers: { serveSimAxSettings: null, serveSimCli: null },
-      claimAgentSession: (session, device, releasable) =>
+      claimAgentSession: (session) =>
         Effect.suspend(() => beforeClaim).pipe(
           Effect.andThen(
             Effect.sync(() => {
-              claims.push([session, device]);
-              if (holder !== undefined && holder !== session && !releasable.includes(holder))
-                return "in-use" as const;
+              if (holder !== undefined && holder !== session) return "in-use" as const;
               holder = session;
               return "held" as const;
             }),
           ),
         ),
-      agentHolder: () => Effect.sync(() => holder),
-      releaseAgentSession: (session, device) =>
+      releaseAgentSession: (session) =>
         Effect.sync(() => {
-          hostReleases.push([session, device]);
           if (holder === session) holder = undefined;
         }),
     };
+    const endpoint = { baseUrl: "http://device.test", token: "test", entryPath: "/cli.js" };
     const host: DeviceHost.DeviceHost["Service"] = {
       id: LOCAL_DEVICE_HOST_ID,
       label: "This machine",
@@ -2289,61 +2284,48 @@ describe("Argent driver", () => {
         label: "This machine",
         platforms: [{ platform: "ios", available: true }],
         hubInstalled: true,
-        agentDeviceInstalled: false,
+        agentDeviceInstalled: true,
       }),
       platformAvailability: (platform) => Effect.succeed({ platform, available: true }),
       ensureReady: () => Effect.succeed(ready),
       ensureAgentReady: (_onPhase, driver) =>
-        Effect.sync(() => {
-          drivers.push(driver);
-          return {
-            ...ready,
-            agentDevice: {
-              baseUrl: "http://argent.test",
-              token: "test",
-              entryPath: "/argent/cli.js",
-              driver: "argent" as const,
-            },
-          };
+        Effect.succeed({
+          ...ready,
+          agentDevice: driver === "argent" ? { ...endpoint, driver } : endpoint,
         }),
       current: Effect.succeed(ready),
-      stopAgent: Effect.void,
+      stopAgent: Effect.sync(() => void agentStops.push("stop")),
       stop: Effect.void,
     };
     const service = yield* DeviceService.makeWithHosts(
       new Map([[host.id, host]]),
       undefined,
-      undefined,
+      () => Effect.succeed("/agent.json"),
       undefined,
       {
-        bind: ({ session, driver }) =>
-          Effect.sync(() => {
-            bound.push(driver);
-            return `/targets/${session}/${driver ?? "agent-device"}`;
-          }),
-        prune: () => Effect.void,
+        bind: ({ session, argent }) =>
+          Effect.succeed(`/targets/${session}/${argent ? "argent" : "agent-device"}`),
+        prune: (live) => Effect.sync(() => void pruned.push(live)),
         release: (launcher) => Effect.sync(() => void released.push(launcher)),
-        recordHolds: (holds) => Effect.sync(() => void recorded.push(holds)),
       },
     ).pipe(Effect.provide(NodeCrypto.layer));
     const openFor = (threadId: ThreadId) =>
       Effect.gen(function* () {
         const target = { threadId, hostId: LOCAL_DEVICE_HOST_ID, deviceId };
         yield* service.open({ threadId, deviceId, platform: "ios" });
-        yield* service.agentTarget(target);
-        yield* service.agentLauncher({ ...target, targetArgs: [], driver: "argent" });
-        return target;
+        const agent = yield* service.agentTarget(target);
+        yield* service.agentLauncher({ ...target, targetArgs: [], argent: agent.argent });
+        return { target, agent };
       });
     return {
       service,
+      settings,
       deviceId,
-      drivers,
-      claims,
-      bound,
+      agentStops,
       released,
-      hostReleases,
-      recorded,
+      pruned,
       openFor,
+      holder: () => holder,
       pauseClaims: (pause: Effect.Effect<void>) => {
         beforeClaim = pause;
       },
@@ -2356,89 +2338,54 @@ describe("Argent driver", () => {
     deviceAgentDriver: "argent",
   });
 
-  it.effect("holds the device for a bound session and releases each driver's launcher once", () =>
+  it.effect("holds the device for a bound session and refuses it to another thread", () =>
     Effect.gen(function* () {
-      const { service, deviceId, drivers, claims, bound, released, hostReleases } =
-        yield* argentService;
-      const threadId = ThreadId.make("thread-argent");
-      const target = { threadId, hostId: LOCAL_DEVICE_HOST_ID, deviceId };
-      yield* service.open({ threadId, deviceId, platform: "ios" });
-      const agent = yield* service.agentTarget(target);
-      expect(agent).toMatchObject({ driver: "argent", args: [], agentDeviceId: deviceId });
-      expect(drivers).toEqual(["argent"]);
-      // No launcher means no session that could release a claim.
-      const claimant = { thread: "'Argent' (threadId thread-argent)", parentThreadId: null };
-      expect(yield* service.agentClaim(target, claimant)).toBeNull();
-      expect(claims).toEqual([]);
-      yield* service.agentLauncher({ ...target, targetArgs: [], driver: "argent" });
-      expect((yield* service.agentClaim(target, claimant))?.outcome).toBe("held");
-      expect(claims).toEqual([[agent.session, deviceId]]);
-      // Rebinding the same driver keeps the hold; switching to agent-device ends it.
-      yield* service.agentLauncher({ ...target, targetArgs: [], driver: "argent" });
-      expect(released).toEqual([]);
-      yield* service.agentLauncher({ ...target, targetArgs: [] });
-      expect(released).toEqual([`/targets/${agent.session}/argent`]);
-      expect(hostReleases).toEqual([[agent.session, deviceId]]);
-      expect(yield* service.agentClaim(target, claimant)).toBeNull();
-      yield* service.close({ threadId, deviceId });
-      expect(bound).toEqual(["argent", "argent", undefined]);
-      expect(released).toEqual([
-        `/targets/${agent.session}/argent`,
-        `/targets/${agent.session}/agent-device`,
-      ]);
+      const { service, deviceId, openFor, holder } = yield* argentService;
+      const first = yield* openFor(ThreadId.make("thread-first"));
+      expect(first.agent).toMatchObject({ args: [], agentDeviceId: null });
+      expect(first.agent.argent?.driver).toBe("argent");
+      expect(yield* service.agentClaim(first.target)).toBe("held");
+      expect(holder()).toBe(first.agent.session);
+      const second = yield* openFor(ThreadId.make("thread-second"));
+      expect(yield* service.agentClaim(second.target)).toBe("in-use");
+      yield* service.close({ threadId: first.target.threadId, deviceId });
+      expect(holder()).toBeUndefined();
+      // A session without a bound launcher has no command to drive the device with.
+      yield* service.close({ threadId: second.target.threadId, deviceId });
+      expect(yield* service.agentClaim(second.target)).toBeNull();
     }).pipe(Effect.provide(argentSettings), Effect.scoped),
   );
 
-  it.effect("hands a parent's hold to its child and names the holder to other threads", () =>
-    Effect.gen(function* () {
-      const { service, deviceId, recorded, openFor } = yield* argentService;
-      const parentId = ThreadId.make("thread-parent");
-      const parent = { thread: "'Parent' (threadId thread-parent)", parentThreadId: null };
-      const child = { thread: "'Child' (threadId thread-child)", parentThreadId: parentId };
-      const sibling = { thread: "'Sibling' (threadId thread-sibling)", parentThreadId: null };
-      expect(yield* service.agentClaim(yield* openFor(parentId), parent)).toMatchObject({
-        outcome: "held",
-        previous: undefined,
-      });
-      const childTarget = yield* openFor(ThreadId.make("thread-child"));
-      expect(yield* service.agentClaim(childTarget, child)).toMatchObject({
-        outcome: "held",
-        previous: parent.thread,
-        takenFromParent: true,
-      });
-      const refused = yield* service.agentClaim(
-        yield* openFor(ThreadId.make("thread-sibling")),
-        sibling,
-      );
-      expect(refused).toMatchObject({ outcome: "in-use", holder: { thread: child.thread } });
-      expect(recorded.at(-1)?.[deviceId]).toMatchObject({ thread: child.thread });
-      expect((yield* service.argentHolder(deviceId))?.threadId).toBe(childTarget.threadId);
-    }).pipe(Effect.provide(argentSettings), Effect.scoped),
-  );
-
-  it.effect("lets other threads close while a claim waits on Argent", () =>
+  it.effect("releases a claim that lands after its thread closed the device", () =>
     Effect.gen(function* () {
       const claiming = yield* Deferred.make<void>();
       const unblock = yield* Deferred.make<void>();
-      const { service, deviceId, hostReleases, recorded, openFor, pauseClaims } =
-        yield* argentService;
+      const { service, deviceId, openFor, holder, pauseClaims } = yield* argentService;
       pauseClaims(
         Deferred.succeed(claiming, undefined).pipe(Effect.andThen(Deferred.await(unblock))),
       );
-      const waiting = yield* openFor(ThreadId.make("thread-waiting"));
-      const { session } = yield* service.agentTarget(waiting);
-      const other = yield* openFor(ThreadId.make("thread-other"));
-      const claim = yield* Effect.forkChild(
-        service.agentClaim(waiting, { thread: "'Waiting' (thread-waiting)", parentThreadId: null }),
-      );
+      const { target } = yield* openFor(ThreadId.make("thread-closing"));
+      const claim = yield* Effect.forkChild(service.agentClaim(target));
       yield* Deferred.await(claiming);
-      yield* service.close(other);
-      yield* service.close(waiting);
+      yield* service.close({ threadId: target.threadId, deviceId });
       yield* Deferred.succeed(unblock, undefined);
       expect(yield* Fiber.join(claim)).toBeNull();
-      expect(hostReleases.at(-1)).toEqual([session, deviceId]);
-      expect(recorded).toEqual([]);
-      expect(yield* service.argentHolder(deviceId)).toBeUndefined();
+      expect(holder()).toBeUndefined();
+    }).pipe(Effect.provide(argentSettings), Effect.scoped),
+  );
+
+  it.effect("switching the driver stops the local agent and retires its launchers", () =>
+    Effect.gen(function* () {
+      const { service, settings, openFor, agentStops, released, pruned } = yield* argentService;
+      const { target, agent } = yield* openFor(ThreadId.make("thread-switch"));
+      yield* settings.updateSettings({ deviceAgentDriver: "agent-device" });
+      yield* service.list;
+      expect(agentStops).toEqual(["stop"]);
+      expect(released).toEqual([`/targets/${agent.session}/argent`]);
+      expect(pruned.at(-1)?.has(agent.session)).toBe(false);
+      const rebound = yield* service.agentTarget(target);
+      expect(rebound.argent).toBeUndefined();
+      expect(rebound.args).toEqual(["--config", "/agent.json", "--session", agent.session]);
     }).pipe(Effect.provide(argentSettings), Effect.scoped),
   );
 });
