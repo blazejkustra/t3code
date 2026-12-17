@@ -24,30 +24,6 @@ export const decodeArgentServerStart = Schema.decodeUnknownOption(
   Schema.fromJsonString(Schema.Struct({ url: Schema.String, token: Schema.String })),
 );
 
-/** Top-level commands that would replace T3 Code's server, link, or setup. */
-const MANAGED_COMMANDS = [
-  "mcp",
-  "init",
-  "install",
-  "update",
-  "uninstall",
-  "remove",
-  "doctor",
-  "e2e",
-  "server",
-  "lens",
-  "link",
-  "unlink",
-  "enable",
-  "disable",
-  "flags",
-  "providers",
-  "config",
-  "secrets",
-  "telemetry",
-  "cloud",
-];
-
 interface ArgentLauncherInput {
   readonly entryPath: string;
   readonly url: string;
@@ -65,14 +41,8 @@ import { existsSync } from "node:fs";
 const entry = ${JSON.stringify(input.entryPath)};
 const url = new URL(${JSON.stringify(input.url)});
 const token = ${JSON.stringify(input.token)};
-const boundUdid = ${JSON.stringify(input.udid)};
-const managed = ${JSON.stringify(MANAGED_COMMANDS)};
 const args = process.argv.slice(2);
 const name = args[0] ?? "";
-if (managed.includes(name)) {
-  console.error("T3 Code runs Argent's server and setup, so \`" + name + "\` is not available through this command. Run a tool by name, or run tools to list them.");
-  process.exit(1);
-}
 if (!existsSync(entry)) {
   console.error(${JSON.stringify(staleRuntime("argent"))});
   process.exit(1);
@@ -99,22 +69,7 @@ function argentArgs() {
   if (["run", "tools", "--version", "-v"].includes(name)) return args;
   return ["run", ...args];
 }
-function udidValue(flag, raw) {
-  if (flag === "--udid") return raw;
-  try { return JSON.parse(raw ?? ""); } catch { return undefined; }
-}
-function assertBoundDevice(command) {
-  for (const [index, arg] of command.entries()) {
-    const flag = ["--udid", "--udid-json"].find(known => arg === known || arg.startsWith(known + "="));
-    if (!flag) continue;
-    const value = udidValue(flag, arg === flag ? command[index + 1] : arg.slice(flag.length + 1));
-    if (typeof value === "string" && value.toLowerCase() === boundUdid.toLowerCase()) continue;
-    console.error("This command drives " + boundUdid + " only, so " + flag + " must name it or be left out. To drive another device, call device_open for it and use the command it returns.");
-    process.exit(1);
-  }
-}
 const command = argentArgs();
-assertBoundDevice(command);
 const env = {
   ...process.env,
   ...${JSON.stringify(ARGENT_ENVIRONMENT)},
@@ -123,7 +78,7 @@ const env = {
   ARGENT_AUTH_TOKEN: token,
   ARGENT_HOME_DIR: ${JSON.stringify(input.home)},
   ARGENT_SESSION: ${JSON.stringify(input.session)},
-  ARGENT_UDID: boundUdid,
+  ARGENT_UDID: ${JSON.stringify(input.udid)},
 };
 const child = spawn(${JSON.stringify(node)}, [entry, ...command], { stdio: "inherit", env });
 child.on("error", error => { console.error(error.message); process.exitCode = 1; });

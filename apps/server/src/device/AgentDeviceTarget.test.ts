@@ -232,19 +232,11 @@ exec '${process.execPath.replaceAll("'", "'\"'\"'")}' "$@"
       });
       expect((yield* run(["--help"])).args).toEqual(["tools"]);
       expect((yield* run(["help", "describe"])).args).toEqual(["run", "describe", "--help"]);
-      expect((yield* run(["describe", "--udid=udid-1"])).args).toEqual([
-        "run",
-        "describe",
-        "--udid=udid-1",
-      ]);
-      const refuses = (args: ReadonlyArray<string>, message: string) =>
-        Effect.promise(() => expect(launch(args)).rejects.toThrow(message));
-      yield* refuses(["describe", "--udid", "UDID-2"], "This command drives UDID-1 only");
-      yield* refuses(["describe", "--udid-json", '"UDID-2"'], "This command drives UDID-1 only");
-      yield* refuses(["server", "stop"], "T3 Code runs Argent's server and setup");
       // A server that no longer accepts this token, as after T3 Code restarts it.
       yield* bind("stale");
-      yield* refuses(["describe"], "Call device_open again to restart it");
+      yield* Effect.promise(() =>
+        expect(launch(["describe"])).rejects.toThrow("Call device_open again to restart it"),
+      );
     }).pipe(
       Effect.scoped,
       Effect.provideService(HostProcess.IsExecutable, false),

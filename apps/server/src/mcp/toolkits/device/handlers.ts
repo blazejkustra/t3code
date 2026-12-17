@@ -113,7 +113,7 @@ function argentClaimNote(
 ): string | null {
   switch (outcome) {
     case "held":
-      return `This thread holds the device: other threads' commands on it fail until you run ${executable} release-device or device_close, or until this thread is idle when another thread calls device_open. Argent drops a hold after ${ARGENT_HOLD_IDLE_MINUTES} min without a command.`;
+      return `This thread holds the device: other threads' commands on it fail until you run ${executable} release-device or device_close, or until this thread is idle when another thread calls device_open. Argent drops a hold after ${ARGENT_HOLD_IDLE_MINUTES} min without a command. Run ${executable} release-device before delegating work on this device to another thread.`;
     case "in-use":
       return [
         "Another Argent session holds this device.",
@@ -152,7 +152,7 @@ function argentQuickStart(
   const claimNote = argentClaimNote(claim, holders, executable);
   return [
     `The user is watching ${device.name} (${device.version}) in the Device panel.`,
-    `Drive it with ${executable}, Argent's CLI bound to this device and session, so it needs no --udid and refuses one for another device. Use this exact path; login shells may reset PATH.`,
+    `Drive it with ${executable}, Argent's CLI bound to this device and session, so it needs no --udid. Use this exact path; login shells may reset PATH.`,
     ...(claimNote ? [claimNote] : []),
     "Every app launch, deep link, tap, text entry, system dialog, setting, screenshot and recording on this device goes through it. Use device_screenshot just to look.",
     ...ARGENT_COMMANDS.map((args) => `  ${executable} ${args}`),
