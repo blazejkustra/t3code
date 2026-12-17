@@ -17377,7 +17377,6 @@
   "b54d5742ca89d371": "Mettre à jour",
   "7d9ac56125829eb1": "Vérifier les versions",
   "5be9c337d69e3d16": "Accès des agents aux appareils",
-  "1d44142d92f0c8f4": "Les nouvelles sessions d’agent peuvent ouvrir et piloter ces appareils.",
   "5ba5723ec375df38": "Les hôtes EAS, Simlock et SSH utilisent toujours agent-device.",
   "1263c252c02f1a8f": "Les machines sélectionnées utilisent des pilotes d’appareils différents.",
   "759122807f61e3d0": "Pilote d’appareils",
@@ -17415,16 +17414,13 @@
       "i": 1
     }
   ],
-  "f2a2359a3d159c4f": [
-    "Les agents pilotent les appareils de cette machine avec",
+  "151f86b6dcd56244": [
+    "Les nouvelles sessions d’agent peuvent ouvrir et piloter ces appareils. agent-device :",
     " ",
-    { "t": "a", "i": 1, "c": "Argent" },
-    ". T3 Code l’installe à la première utilisation."
-  ],
-  "4b5f7d6020e9efa3": [
-    "Les agents pilotent les appareils de cette machine avec agent-device :",
-    " ",
-    { "i": 1, "v": "v" }
+    {
+      "t": "DeviceToolVersions",
+      "i": 1
+    }
   ],
   "093c68324c1b1280": "Ajouter un profil",
   "1f404c456e5b2a0b": "Profil vierge",

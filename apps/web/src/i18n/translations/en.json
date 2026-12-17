@@ -17089,7 +17089,6 @@
   "b54d5742ca89d371": "Update",
   "7d9ac56125829eb1": "Check versions",
   "5be9c337d69e3d16": "Agent device access",
-  "1d44142d92f0c8f4": "New agent sessions can open and drive these devices.",
   "5ba5723ec375df38": "EAS, Simlock and SSH hosts always use agent-device.",
   "1263c252c02f1a8f": "The selected machines use different device drivers.",
   "759122807f61e3d0": "Device driver",
@@ -17127,16 +17126,13 @@
       "i": 1
     }
   ],
-  "f2a2359a3d159c4f": [
-    "Agents drive this machine's devices with",
+  "151f86b6dcd56244": [
+    "New agent sessions can open and drive these devices. agent-device:",
     " ",
-    { "t": "a", "i": 1, "c": "Argent" },
-    ". T3 Code installs it on first use."
-  ],
-  "4b5f7d6020e9efa3": [
-    "Agents drive this machine's devices with agent-device:",
-    " ",
-    { "i": 1, "v": "v" }
+    {
+      "t": "DeviceToolVersions",
+      "i": 1
+    }
   ],
   "093c68324c1b1280": "Add profile",
   "1f404c456e5b2a0b": "Blank profile",
