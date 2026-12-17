@@ -36,7 +36,9 @@ export const ArgentServerFile = Schema.Struct({
   entryPath: Schema.String,
 });
 
-const decodeArgentServerFile = Schema.decodeUnknownEffect(Schema.fromJsonString(ArgentServerFile));
+export const decodeArgentServerFile = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(ArgentServerFile),
+);
 
 /** The line `argent server start --json` prints once the server listens. */
 export const decodeArgentServerStart = Schema.decodeUnknownOption(

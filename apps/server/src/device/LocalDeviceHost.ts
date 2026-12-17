@@ -43,9 +43,9 @@ import {
   ArgentServerFile,
   argentHomeDir,
   argentServerFile,
+  decodeArgentServerFile,
   decodeArgentServerStart,
   makeArgentClient,
-  recordedArgentClient,
 } from "./Argent.ts";
 import * as DeviceHost from "./DeviceHost.ts";
 import { makeDeviceHubOperations } from "./DeviceHubOperations.ts";
@@ -822,12 +822,38 @@ export const make = Effect.fn("LocalDeviceHost.make")(function* () {
       client.heldBy(deviceId).pipe(Effect.orElseSucceed(() => undefined)),
   });
 
-  // The server may predate this process (an earlier server crashed or ran another pin), so
-  // stop it with the SDK of the install that started it. Stopping it also ends every claim it held.
-  const stopArgentServer = recordedArgentClient(config.stateDir).pipe(
-    Effect.flatMap((client) => client.stop),
-    Effect.ignore,
-    Effect.andThen(fs.remove(argentRecordPath(), { force: true })),
+  // The server may predate this process (an earlier server crashed or ran another pin), so stop
+  // it with the install that started it. Stopping it also ends every claim it held. The SDK
+  // before 0.39.0 only stops servers in ~/.argent, so that install's CLI stops what it left.
+  const stopArgentServer = Effect.gen(function* () {
+    const recorded = yield* fs
+      .readFileString(argentRecordPath())
+      .pipe(Effect.flatMap(decodeArgentServerFile), Effect.option);
+    if (Option.isNone(recorded)) return;
+    const stopped = yield* makeArgentClient({
+      entryPath: recorded.value.entryPath,
+      homeDir: argentHome(),
+      toolsUrl: recorded.value.url,
+      authToken: recorded.value.token,
+    }).pipe(
+      Effect.flatMap((client) => client.stop),
+      Effect.orElseSucceed(() => false),
+    );
+    if (!stopped && (yield* fs.exists(recorded.value.entryPath))) {
+      const nodePath = yield* resolveNodeExecutable(
+        "Local device support",
+        yield* currentHostEnvironment,
+      ).pipe(Effect.provideService(HostProcess.Platform, hostPlatform));
+      yield* runner.run({
+        command: nodePath,
+        args: [recorded.value.entryPath, "server", "stop"],
+        env: yield* argentEnvironment,
+        timeout: Duration.seconds(15),
+        timeoutBehavior: "timedOutResult",
+      });
+    }
+    yield* fs.remove(argentRecordPath(), { force: true });
+  }).pipe(
     Effect.provideService(FileSystem.FileSystem, fs),
     Effect.provideService(Path.Path, path),
     Effect.ignore,
