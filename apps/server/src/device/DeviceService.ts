@@ -42,6 +42,7 @@ import {
   ensureAgentDevice,
   ensureDeviceHub,
 } from "./DeviceToolchain.ts";
+import { type ArgentClaimOutcome, bindArgentLauncher } from "./Argent.ts";
 import {
   agentDeviceCloseOutcome,
   bindAgentDeviceLauncher,
@@ -216,6 +217,8 @@ export class DeviceService extends Context.Service<
         readonly session: string;
         readonly args: ReadonlyArray<string>;
         readonly installDirectory?: string | undefined;
+        /** Set when Argent drives the device; `args` is then empty. */
+        readonly argent?: DeviceHost.AgentDeviceEndpoint;
       },
       DeviceError
     >;
@@ -228,7 +231,14 @@ export class DeviceService extends Context.Service<
       readonly hostId: DeviceHostId;
       readonly deviceId: DeviceId;
       readonly targetArgs: ReadonlyArray<string>;
+      readonly argent?: DeviceHost.AgentDeviceEndpoint | undefined;
     }) => Effect.Effect<Option.Option<string>, DeviceError>;
+    /** Holds the device for the thread's bound Argent session. Null when it has no launcher. */
+    readonly agentClaim: (input: {
+      readonly threadId: ThreadId;
+      readonly hostId: DeviceHostId;
+      readonly deviceId: DeviceId;
+    }) => Effect.Effect<ArgentClaimOutcome | null>;
     readonly state: Effect.Effect<DeviceServiceState>;
     readonly subscribe: Effect.Effect<PubSub.Subscription<DeviceServiceState>, never, Scope.Scope>;
     readonly configure: (
@@ -321,6 +331,8 @@ export interface AgentDeviceLaunchers {
   readonly bind: (input: {
     readonly session: string;
     readonly targetArgs: ReadonlyArray<string>;
+    readonly deviceId: string;
+    readonly argent?: DeviceHost.AgentDeviceEndpoint | undefined;
   }) => Effect.Effect<string, DeviceError>;
   /** Removes every launcher whose session is not in `live`. */
   readonly prune: (live: ReadonlySet<string>) => Effect.Effect<void>;
@@ -360,6 +372,7 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
       enabled: value.enableDeviceSupport,
       agentAccessEnabled: value.enableAgentDeviceAccess,
       onboardingCompleted: value.deviceOnboardingCompleted,
+      agentDriver: value.deviceAgentDriver,
     })),
     Effect.mapError(
       (cause) =>
@@ -398,27 +411,29 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
   // Binding and pruning read sessions under the lock, so neither acts on a session list the other has outdated.
   // A retired session's agent-device session ends before its launcher goes, and a reopen of the same
   // device waits for the lock, so the close cannot end the reopened session.
-  const pruneLaunchers = launcherLock.withPermit(
-    Effect.gen(function* () {
-      if (!launchers) return;
-      const { state } = yield* SynchronizedRef.get(stateRef);
-      const live = new Set(
-        yield* Effect.forEach(state.sessions, (session) =>
-          agentDeviceSession(session.threadId, session.hostId, session.deviceId),
-        ).pipe(Effect.provideService(Digest.Digest, digest)),
-      );
-      const retired = [...boundLaunchers].filter(([session]) => !live.has(session));
-      for (const [session] of retired) boundLaunchers.delete(session);
-      const ending = retired.filter(([session]) => !hostSessionLaunchers.delete(session));
-      const release = launchers.release;
-      if (release)
-        yield* Effect.forEach(ending, ([, launcher]) => release(launcher), {
-          concurrency: "unbounded",
-          discard: true,
-        });
-      yield* launchers.prune(live);
-    }),
-  );
+  const retireLaunchers = (keep: (session: DeviceSession) => boolean) =>
+    launcherLock.withPermit(
+      Effect.gen(function* () {
+        if (!launchers) return;
+        const { state } = yield* SynchronizedRef.get(stateRef);
+        const live = new Set(
+          yield* Effect.forEach(state.sessions.filter(keep), (session) =>
+            agentDeviceSession(session.threadId, session.hostId, session.deviceId),
+          ).pipe(Effect.provideService(Digest.Digest, digest)),
+        );
+        const retired = [...boundLaunchers].filter(([session]) => !live.has(session));
+        for (const [session] of retired) boundLaunchers.delete(session);
+        const ending = retired.filter(([session]) => !hostSessionLaunchers.delete(session));
+        const release = launchers.release;
+        if (release)
+          yield* Effect.forEach(ending, ([, launcher]) => release(launcher), {
+            concurrency: "unbounded",
+            discard: true,
+          });
+        yield* launchers.prune(live);
+      }),
+    );
+  const pruneLaunchers = retireLaunchers(() => true);
 
   const releaseLaunchers = (sessions: ReadonlyArray<DeviceSession>) =>
     launcherLock.withPermit(
@@ -607,8 +622,9 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
       if (summary.kind === "local" && !summary.platforms.some((platform) => platform.available))
         return null;
       const ready = yield* host
-        .ensureAgentReady((phase, detail) =>
-          setHostStatus(host.id, { status: phase, detail }).pipe(Effect.asVoid),
+        .ensureAgentReady(
+          (phase, detail) => setHostStatus(host.id, { status: phase, detail }).pipe(Effect.asVoid),
+          deviceSettings.agentDriver,
         )
         .pipe(
           Effect.tapError((error) =>
@@ -733,6 +749,11 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
     );
   });
 
+  /** Local sessions rebind under the new driver on their next device_open. */
+  const switchLocalDriver = retireLaunchers(
+    (session) => session.hostId !== LOCAL_DEVICE_HOST_ID,
+  ).pipe(Effect.andThen(hosts.get(LOCAL_DEVICE_HOST_ID)?.stopAgent ?? Effect.void));
+
   let appliedSettings = initialSettings;
   const applySettings = Effect.gen(function* () {
     const next = yield* readDeviceSettings;
@@ -740,12 +761,15 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
     if (
       previous.enabled === next.enabled &&
       previous.agentAccessEnabled === next.agentAccessEnabled &&
-      previous.onboardingCompleted === next.onboardingCompleted
+      previous.onboardingCompleted === next.onboardingCompleted &&
+      previous.agentDriver === next.agentDriver
     )
       return next;
     if (previous.enabled === next.enabled) {
       if (previous.agentAccessEnabled && !next.agentAccessEnabled) {
         yield* Effect.forEach(hosts.values(), (host) => host.stopAgent, { discard: true });
+      } else if (previous.agentDriver !== next.agentDriver) {
+        yield* switchLocalDriver;
       }
       yield* publish((state) => ({
         ...state,
@@ -1450,6 +1474,15 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
             reason:
               "Agent device access requires enabled device support, agent access, and an available simulator platform on this host.",
           });
+        if (ready.agentDevice?.driver === "argent")
+          return {
+            agentDeviceId: null,
+            session: yield* agentDeviceSession(input.threadId, input.hostId, input.deviceId).pipe(
+              Effect.provideService(Digest.Digest, digest),
+            ),
+            args: [],
+            argent: ready.agentDevice,
+          };
         const { configPath, agentDeviceId, boundSession, installDirectory } =
           yield* lifecycleLock.withPermit(
             Effect.gen(function* () {
@@ -1498,6 +1531,7 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
       }),
       agentLauncher: Effect.fn("DeviceService.agentLauncher")(function* ({
         targetArgs,
+        argent,
         ...target
       }) {
         if (!launchers)
@@ -1522,11 +1556,33 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
               )
             )
               return Option.none();
-            const launcher = yield* launchers.bind({ session, targetArgs });
+            const launcher = yield* launchers.bind({
+              session,
+              targetArgs,
+              deviceId: target.deviceId,
+              argent,
+            });
             boundLaunchers.set(session, launcher);
             return Option.some(launcher);
           }),
         );
+      }),
+      agentClaim: Effect.fn("DeviceService.agentClaim")(function* (target) {
+        const ready = yield* currentReadiness(target.hostId);
+        if (!ready?.claimAgentSession) return null;
+        const session = yield* agentDeviceSession(
+          target.threadId,
+          target.hostId,
+          target.deviceId,
+        ).pipe(Effect.provideService(Digest.Digest, digest));
+        const isBound = Effect.sync(() => boundLaunchers.has(session));
+        if (!(yield* isBound)) return null;
+        // Outside the launcher lock, so a slow Argent server never blocks other threads' devices.
+        const outcome = yield* ready.claimAgentSession(session, target.deviceId);
+        if (yield* launcherLock.withPermit(isBound)) return outcome;
+        if (outcome === "held" && ready.releaseAgentSession)
+          yield* ready.releaseAgentSession(session, target.deviceId).pipe(Effect.ignore);
+        return null;
       }),
       state: SynchronizedRef.get(stateRef).pipe(Effect.map(({ state }) => state)),
       subscribe: PubSub.subscribe(statePubSub),
@@ -1645,9 +1701,25 @@ export const make = Effect.gen(function* () {
           }),
     ),
   );
+  const releaseArgs = (launcher: string) => {
+    const command = path.basename(launcher, ".cmd");
+    return [
+      path.join(path.dirname(launcher), `${command}-launcher.mjs`),
+      command === "argent" ? "release-device" : "close",
+    ];
+  };
   const launchers: AgentDeviceLaunchers = {
     bind: Effect.fn("DeviceService.bindLauncher")(
       function* (input) {
+        if (input.argent)
+          return yield* bindArgentLauncher({
+            entryPath: input.argent.entryPath,
+            url: input.argent.baseUrl,
+            token: input.argent.token,
+            stateDir: config.stateDir,
+            session: input.session,
+            udid: input.deviceId,
+          });
         const entryPath = yield* agentCli;
         // The unbound launcher stays current for agents that still call it with flags.
         yield* ensureAgentDeviceShim({ entryPath, stateDir: config.stateDir });
@@ -1688,7 +1760,7 @@ export const make = Effect.gen(function* () {
         Effect.flatMap((node) =>
           runner.run({
             command: node,
-            args: [path.join(path.dirname(launcher), "agent-device-launcher.mjs"), "close"],
+            args: releaseArgs(launcher),
             env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" },
             timeout: "15 seconds",
             timeoutBehavior: "timedOutResult",
@@ -1699,7 +1771,7 @@ export const make = Effect.gen(function* () {
         Effect.flatMap((result) => {
           const outcome = agentDeviceCloseOutcome(result);
           return outcome === "failed" || outcome === "timed-out"
-            ? Effect.logWarning("Could not end the agent-device session", {
+            ? Effect.logWarning(`Could not end the ${path.basename(launcher, ".cmd")} session`, {
                 launcher,
                 outcome,
                 stderr: result.stderr.slice(-500),
@@ -1707,7 +1779,10 @@ export const make = Effect.gen(function* () {
             : Effect.void;
         }),
         Effect.tapError((cause) =>
-          Effect.logWarning("Could not end the agent-device session", { launcher, cause }),
+          Effect.logWarning(`Could not end the ${path.basename(launcher, ".cmd")} session`, {
+            launcher,
+            cause,
+          }),
         ),
         Effect.ignore,
       ),
