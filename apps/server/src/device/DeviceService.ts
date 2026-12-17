@@ -1771,7 +1771,7 @@ export const make = Effect.gen(function* () {
         Effect.flatMap((result) => {
           const outcome = agentDeviceCloseOutcome(result);
           return outcome === "failed" || outcome === "timed-out"
-            ? Effect.logWarning("Could not end the agent-device session", {
+            ? Effect.logWarning(`Could not end the ${path.basename(launcher, ".cmd")} session`, {
                 launcher,
                 outcome,
                 stderr: result.stderr.slice(-500),
@@ -1779,7 +1779,10 @@ export const make = Effect.gen(function* () {
             : Effect.void;
         }),
         Effect.tapError((cause) =>
-          Effect.logWarning("Could not end the agent-device session", { launcher, cause }),
+          Effect.logWarning(`Could not end the ${path.basename(launcher, ".cmd")} session`, {
+            launcher,
+            cause,
+          }),
         ),
         Effect.ignore,
       ),
