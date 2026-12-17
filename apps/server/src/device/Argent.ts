@@ -258,7 +258,6 @@ interface ArgentSdk {
       args: Record<string, unknown>,
       options: { readonly session: string; readonly signal: AbortSignal },
     ) => Promise<unknown>;
-    readonly stopServer: () => Promise<boolean>;
   };
   readonly getDeviceUsage: (options: {
     readonly homeDir: string;
@@ -323,7 +322,6 @@ export const makeArgentClient = Effect.fn("Argent.makeClient")(function* (input:
               ?.session,
         ),
       ),
-    stop: attempt("stopServer", () => client.stopServer()),
   };
 });
 export type ArgentClient = Effect.Success<ReturnType<typeof makeArgentClient>>;

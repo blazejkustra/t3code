@@ -836,23 +836,13 @@ export const make = Effect.fn("LocalDeviceHost.make")(function* () {
   });
 
   // The server may predate this process (an earlier server crashed or ran another pin), so stop
-  // it with the install that started it. Stopping it also ends every claim it held. The SDK
-  // before 0.39.0 only stops servers in ~/.argent, so that install's CLI stops what it left.
+  // it with the install that started it. Stopping it also ends every claim it held.
   const stopArgentServer = Effect.gen(function* () {
     const recorded = yield* fs
       .readFileString(argentRecordPath())
       .pipe(Effect.flatMap(decodeArgentServerFile), Effect.option);
     if (Option.isNone(recorded)) return;
-    const stopped = yield* makeArgentClient({
-      entryPath: recorded.value.entryPath,
-      homeDir: argentHome(),
-      toolsUrl: recorded.value.url,
-      authToken: recorded.value.token,
-    }).pipe(
-      Effect.flatMap((client) => client.stop),
-      Effect.orElseSucceed(() => false),
-    );
-    if (!stopped && (yield* fs.exists(recorded.value.entryPath))) {
+    if (yield* fs.exists(recorded.value.entryPath)) {
       const nodePath = yield* resolveNodeExecutable(
         "Local device support",
         yield* currentHostEnvironment,
