@@ -114,7 +114,7 @@ function holdersNote(holders: ReadonlyArray<string>, failure: string): string {
 }
 
 /** Booting an Android AVD replaces its listed name with an adb serial. */
-export const deviceIdNote = (listed: DeviceId, opened: DeviceId): ReadonlyArray<string> =>
+const deviceIdNote = (listed: DeviceId, opened: DeviceId): ReadonlyArray<string> =>
   listed === opened
     ? []
     : [`This device's id is now ${opened}; use it for later device tool calls.`];
@@ -162,7 +162,7 @@ const ARGENT_COMMANDS = [
   "open-url --url <deep-link-url>",
   "describe  # element tree, system dialogs included; each element ends with its tap point @(x,y)",
   "gesture-tap --x 0.5 --y 0.9  # x and y from the @(x,y) describe printed",
-  'fill --text "text"  # types into the focused field: tap the field first',
+  'fill --text "text"  # sets the focused field to this text: tap the field first',
   "settings-permissions --action grant --permission camera --bundleId <id>",
   "screenshot",
   "screen-recording-start  # then screen-recording-stop",
@@ -170,7 +170,7 @@ const ARGENT_COMMANDS = [
   "reinstall-app --bundleId <id> --appPath <path-to-.app-or-.apk>  # uninstall-app removes",
 ];
 
-export function argentQuickStart(
+function argentQuickStart(
   device: DeviceSummary,
   command: string,
   claim: DeviceService.ArgentClaim | null,
