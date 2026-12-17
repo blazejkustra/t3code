@@ -174,6 +174,8 @@ export interface DeviceHostReady {
     deviceId: string,
     ownSessions: ReadonlyArray<string>,
   ) => Effect.Effect<ArgentClaimOutcome>;
+  /** The Argent session holding a device, if any. Set while an Argent server runs. */
+  readonly agentHolder?: (deviceId: string) => Effect.Effect<string | undefined>;
   readonly hub: DeviceHubEndpoint;
   readonly devices: DeviceOperations;
   readonly run: (

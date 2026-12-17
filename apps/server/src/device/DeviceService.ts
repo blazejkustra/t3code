@@ -54,6 +54,7 @@ import {
   argentHoldsFile,
   bindArgentLauncher,
   isArgentLauncher,
+  recordedArgentClient,
 } from "./Argent.ts";
 import {
   agentDeviceCloseOutcome,
@@ -763,6 +764,14 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
       ),
       Effect.orElseSucceed(() => null),
     );
+
+  /** The hold T3 Code last gave on a device, while Argent still has it held by that session. */
+  const standingHold = Effect.fn("DeviceService.standingHold")(function* (deviceId: DeviceId) {
+    const recorded = argentHolds.get(deviceId);
+    const heldBy = (yield* currentReadiness(LOCAL_DEVICE_HOST_ID))?.agentHolder;
+    if (!recorded || !heldBy) return undefined;
+    return (yield* heldBy(deviceId)) === recorded.session ? recorded : undefined;
+  });
 
   const fetchDevices = Effect.fn("DeviceService.fetchDevices")(function* (ready: DeviceReadiness) {
     const { devices, detail, androidDiscoveryIncomplete, incompletePlatforms } =
@@ -1676,7 +1685,7 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
             }
             return {
               outcome,
-              holder: outcome === "held" ? undefined : previous,
+              holder: outcome === "in-use" ? yield* standingHold(target.deviceId) : undefined,
               previous:
                 outcome === "held" && last && last.threadId !== target.threadId
                   ? last.thread
@@ -1686,9 +1695,7 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
           }),
         );
       }),
-      argentHolder: Effect.fn("DeviceService.argentHolder")((deviceId) =>
-        Effect.sync(() => argentHolds.get(deviceId)),
-      ),
+      argentHolder: standingHold,
       releaseOtherDriverLaunchers,
       selectedAgentTool: readDeviceSettings.pipe(
         Effect.flatMap((value) =>
@@ -1822,12 +1829,22 @@ export const make = Effect.gen(function* () {
   const environment = yield* HostProcess.Environment;
   const devTarball = environment[ARGENT_DEV_TARBALL_ENV] || undefined;
   const argentCli = installCli(ensureArgent(config.baseDir, devTarball), "install Argent");
-  const runLauncher = (launcher: string, script: string, args: ReadonlyArray<string>) =>
+  const releaseArgent = (launcher: string) =>
+    recordedArgentClient(config.stateDir).pipe(
+      Effect.flatMap((client) => client.release(path.basename(path.dirname(launcher)))),
+      Effect.provideService(FileSystem.FileSystem, fs),
+      Effect.provideService(Path.Path, path),
+      Effect.tapError((cause) =>
+        Effect.logWarning("Could not release the Argent device claim", { launcher, cause }),
+      ),
+      Effect.ignore,
+    );
+  const releaseAgentDevice = (launcher: string) =>
     resolveNodeExecutable("Device automation").pipe(
       Effect.flatMap((node) =>
         runner.run({
           command: node,
-          args: [path.join(path.dirname(launcher), script), ...args],
+          args: [path.join(path.dirname(launcher), "agent-device-launcher.mjs"), "close"],
           env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" },
           timeout: "15 seconds",
           timeoutBehavior: "timedOutResult",
@@ -1835,24 +1852,6 @@ export const make = Effect.gen(function* () {
       ),
       Effect.provideService(FileSystem.FileSystem, fs),
       Effect.provideService(Path.Path, path),
-    );
-  const releaseArgent = (launcher: string) =>
-    runLauncher(launcher, "argent-launcher.mjs", ["release-device"]).pipe(
-      Effect.flatMap((result) =>
-        result.code === 0 && !result.timedOut
-          ? Effect.void
-          : Effect.logWarning("Could not release the Argent device claim", {
-              launcher,
-              stderr: result.stderr.slice(-500),
-            }),
-      ),
-      Effect.tapError((cause) =>
-        Effect.logWarning("Could not release the Argent device claim", { launcher, cause }),
-      ),
-      Effect.ignore,
-    );
-  const releaseAgentDevice = (launcher: string) =>
-    runLauncher(launcher, "agent-device-launcher.mjs", ["close"]).pipe(
       Effect.flatMap((result) => {
         const outcome = agentDeviceCloseOutcome(result);
         return outcome === "failed" || outcome === "timed-out"

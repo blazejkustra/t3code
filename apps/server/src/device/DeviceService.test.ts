@@ -2228,6 +2228,7 @@ describe("Argent driver", () => {
           holder = session;
           return "held" as const;
         }),
+      agentHolder: () => Effect.sync(() => holder),
     };
     const host: DeviceHost.DeviceHost["Service"] = {
       id: LOCAL_DEVICE_HOST_ID,

@@ -17,7 +17,7 @@ import {
   ensureAgentDeviceShim,
   pruneAgentDeviceLaunchers,
 } from "./AgentDeviceShim.ts";
-import { argentHoldsFile, argentServerFile, bindArgentLauncher } from "./Argent.ts";
+import { argentHoldsFile, argentHomeDir, argentServerFile, bindArgentLauncher } from "./Argent.ts";
 import {
   agentDeviceConfigPath,
   agentDeviceSession,
@@ -354,7 +354,11 @@ exec '${process.execPath.replaceAll("'", "'\"'\"'")}' "$@"
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const { dir, launch } = yield* bindTestArgent(
-        `if (process.argv.includes("tap")) { console.error("Device UDID-1 is held by another Argent session until that session calls release-device"); process.exit(1); }`,
+        `if (process.argv.includes("tap")) process.exit(1);`,
+      );
+      yield* fs.writeFileString(
+        path.join(dir, "client.js"),
+        `export const getDeviceUsage = async ({ homeDir }) => homeDir === ${JSON.stringify(argentHomeDir(path, dir))} ? [{ id: "udid-1", heldBy: { session: "t3-parent" } }] : [];`,
       );
       yield* fs.writeFileString(
         argentHoldsFile(path, dir),

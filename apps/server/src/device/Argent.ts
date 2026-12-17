@@ -1,5 +1,8 @@
+import * as NodeModule from "node:module";
 import * as NodeOS from "node:os";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
@@ -32,6 +35,8 @@ export const ArgentServerFile = Schema.Struct({
   token: Schema.String,
   entryPath: Schema.String,
 });
+
+const decodeArgentServerFile = Schema.decodeUnknownEffect(Schema.fromJsonString(ArgentServerFile));
 
 /** The line `argent server start --json` prints once the server listens. */
 export const decodeArgentServerStart = Schema.decodeUnknownOption(
@@ -76,7 +81,8 @@ const launcherSource = (
 ) => `import { execFileSync, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import { pathToFileURL } from "node:url";
 const entry = ${JSON.stringify(input.entryPath)};
 const managed = ${JSON.stringify(MANAGED_COMMANDS)};
 const args = process.argv.slice(2);
@@ -176,18 +182,22 @@ const env = {
 function recordedHold() {
   try { return JSON.parse(readFileSync(${JSON.stringify(input.holdsFile)}, "utf8"))[boundUdid]; } catch { return undefined; }
 }
-function holderNote(stderr) {
+async function heldBySession() {
+  const { getDeviceUsage } = await import(pathToFileURL(join(dirname(entry), "client.js")).href);
+  const usage = await getDeviceUsage({ homeDir: env.ARGENT_HOME_DIR });
+  return usage.find(device => device.id.toLowerCase() === boundUdid.toLowerCase())?.heldBy?.session;
+}
+async function holderNote() {
   const hold = recordedHold();
-  if (!hold || hold.session === env.ARGENT_SESSION || !stderr.includes("held by another Argent session")) return undefined;
+  if (!hold || hold.session === env.ARGENT_SESSION) return undefined;
+  if ((await heldBySession().catch(() => undefined)) !== hold.session) return undefined;
   const minutes = Math.round((Date.now() - hold.since) / 60000);
   return "T3 Code last gave this device's hold to thread " + hold.thread + " " + minutes + " min ago. That thread frees it with release-device or device_close; T3 Code also frees it once that thread is idle and another thread calls device_open.";
 }
-let stderr = "";
-const child = spawn(${JSON.stringify(node)}, [entry, ...command], { stdio: ["inherit", "inherit", "pipe"], env });
-child.stderr.on("data", chunk => { process.stderr.write(chunk); stderr = (stderr + chunk).slice(-4096); });
+const child = spawn(${JSON.stringify(node)}, [entry, ...command], { stdio: "inherit", env });
 child.on("error", error => { console.error(error.message); process.exitCode = 1; });
-child.on("close", code => {
-  const note = holderNote(stderr);
+child.on("close", async code => {
+  const note = code === 0 ? undefined : await holderNote();
   if (note) console.error(note);
   process.exitCode = code ?? 1;
 });
@@ -223,13 +233,111 @@ export const bindArgentLauncher = Effect.fn("Argent.bindLauncher")(function* (in
 
 export const isArgentLauncher = (launcher: string) => /(^|[\\/])argent(\.cmd)?$/.test(launcher);
 
-/** "unsupported": this Argent version has no `claim-device` tool, so it cannot reserve devices. */
-export type ArgentClaimOutcome = "held" | "in-use" | "unsupported" | "failed";
+export type ArgentClaimOutcome = "held" | "in-use" | "failed";
 
-/** What `claim-device` answered with this HTTP status; Argent answers 409 only for DEVICE_IN_USE. */
-export const argentClaimOutcome = (status: number): ArgentClaimOutcome => {
-  if (status === 200) return "held";
-  if (status === 409) return "in-use";
-  if (status === 404) return "unsupported";
-  return "failed";
-};
+export class ArgentSdkError extends Schema.TaggedError<ArgentSdkError>()("ArgentSdkError", {
+  operation: Schema.String,
+  /** The `ArgentToolError` code, when the tool-server sent one. */
+  code: Schema.optional(Schema.String),
+  cause: Schema.Defect(),
+}) {}
+
+/** The part of Argent's SDK, `@swmansion/argent/client`, that T3 Code calls. */
+interface ArgentSdk {
+  readonly createArgentClient: (options: {
+    readonly homeDir: string;
+    readonly toolsUrl: string;
+    readonly authToken: string;
+  }) => {
+    readonly listTools: (options: { readonly signal: AbortSignal }) => Promise<unknown>;
+    readonly callTool: (
+      name: string,
+      args: Record<string, unknown>,
+      options: { readonly session: string; readonly signal: AbortSignal },
+    ) => Promise<unknown>;
+    readonly stopServer: () => Promise<boolean>;
+  };
+  readonly getDeviceUsage: (options: {
+    readonly homeDir: string;
+  }) => Promise<
+    ReadonlyArray<{ readonly id: string; readonly heldBy?: { readonly session: string } }>
+  >;
+  readonly ArgentToolError: abstract new (...args: never) => Error & { readonly code?: string };
+}
+
+const requireInstalled = NodeModule.createRequire(import.meta.url);
+
+/** Argent's SDK from the install at `entryPath`, calling the tool-server it started in `homeDir`. */
+export const makeArgentClient = Effect.fn("Argent.makeClient")(function* (input: {
+  readonly entryPath: string;
+  readonly homeDir: string;
+  readonly toolsUrl: string;
+  readonly authToken: string;
+}) {
+  const path = yield* Path.Path;
+  const sdk = yield* Effect.try({
+    try: () => requireInstalled(path.join(path.dirname(input.entryPath), "client.js")) as ArgentSdk,
+    catch: (cause) => new ArgentSdkError({ operation: "load", cause }),
+  });
+  const client = sdk.createArgentClient(input);
+  const attempt = <A>(operation: string, run: (signal: AbortSignal) => Promise<A>) =>
+    Effect.tryPromise({
+      try: run,
+      catch: (cause) =>
+        new ArgentSdkError({
+          operation,
+          code: cause instanceof sdk.ArgentToolError ? cause.code : undefined,
+          cause,
+        }),
+    });
+  const call = (tool: string, session: string, args: Record<string, unknown>) =>
+    attempt(tool, (signal) => client.callTool(tool, args, { session, signal })).pipe(
+      Effect.timeout(Duration.seconds(30)),
+    );
+  return {
+    healthy: attempt("listTools", (signal) => client.listTools({ signal })).pipe(
+      Effect.timeout(Duration.seconds(5)),
+      Effect.retry({ times: 1 }),
+      Effect.as(true),
+      Effect.orElseSucceed(() => false),
+    ),
+    claim: (session: string, udid: string) =>
+      call("claim-device", session, { udid, hold: true }).pipe(
+        Effect.as<ArgentClaimOutcome>("held"),
+        Effect.catchIf(
+          (error) => error._tag === "ArgentSdkError" && error.code === "DEVICE_IN_USE",
+          () => Effect.succeed<ArgentClaimOutcome>("in-use"),
+        ),
+      ),
+    /** Without `udid`, releases every device the session holds. */
+    release: (session: string, udid?: string) =>
+      call("release-device", session, udid === undefined ? {} : { udid }),
+    heldBy: (udid: string) =>
+      attempt("getDeviceUsage", () => sdk.getDeviceUsage({ homeDir: input.homeDir })).pipe(
+        Effect.map(
+          (devices) =>
+            devices.find((device) => device.id.toLowerCase() === udid.toLowerCase())?.heldBy
+              ?.session,
+        ),
+      ),
+    stop: attempt("stopServer", () => client.stopServer()),
+  };
+});
+export type ArgentClient = Effect.Success<ReturnType<typeof makeArgentClient>>;
+
+/** A client for the Argent server T3 Code recorded in `stateDir`, from the install that started it. */
+export const recordedArgentClient = Effect.fn("Argent.recordedClient")(function* (
+  stateDir: string,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const server = yield* fs
+    .readFileString(argentServerFile(path, stateDir))
+    .pipe(Effect.flatMap(decodeArgentServerFile));
+  return yield* makeArgentClient({
+    entryPath: server.entryPath,
+    homeDir: argentHomeDir(path, stateDir),
+    toolsUrl: server.url,
+    authToken: server.token,
+  });
+});
