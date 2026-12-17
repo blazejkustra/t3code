@@ -54,7 +54,6 @@ import {
   argentHoldsFile,
   bindArgentLauncher,
   isArgentLauncher,
-  recordedArgentClient,
 } from "./Argent.ts";
 import {
   agentDeviceCloseOutcome,
@@ -458,11 +457,26 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
   const saveHolds = Effect.suspend(
     () => launchers?.recordHolds?.(Object.fromEntries(argentHolds)) ?? Effect.void,
   );
-  const forgetHolds = (sessions: ReadonlyArray<string>) => {
-    const ended = [...argentHolds].filter(([, hold]) => sessions.includes(hold.session));
-    for (const [deviceId] of ended) argentHolds.delete(deviceId);
-    return ended.length > 0 ? saveHolds : Effect.void;
-  };
+  const forgetHolds = (sessions: ReadonlyArray<string>) =>
+    Effect.suspend(() => {
+      const ended = [...argentHolds].filter(([, hold]) => sessions.includes(hold.session));
+      for (const [deviceId] of ended) argentHolds.delete(deviceId);
+      return ended.length > 0 ? saveHolds.pipe(Effect.as(ended)) : Effect.succeed(ended);
+    });
+  /** Ends the holds T3 Code gave these sessions on the local Argent server. */
+  const releaseHolds = Effect.fn("DeviceService.releaseHolds")(function* (
+    sessions: ReadonlyArray<string>,
+  ) {
+    const ended = yield* forgetHolds(sessions);
+    if (ended.length === 0) return;
+    const release = (yield* currentReadiness(LOCAL_DEVICE_HOST_ID))?.releaseAgentSession;
+    if (!release) return;
+    yield* Effect.forEach(
+      ended,
+      ([deviceId, hold]) => release(hold.session, deviceId).pipe(Effect.ignore),
+      { concurrency: "unbounded", discard: true },
+    );
+  });
   // Binding and pruning read sessions under the lock, so neither acts on a session list the other has outdated.
   // A retired session's agent-device session ends before its launcher goes, and a reopen of the same
   // device waits for the lock, so the close cannot end the reopened session.
@@ -478,7 +492,7 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
       const retired = [...boundLaunchers].filter(([session]) => !live.has(session));
       for (const [session] of retired) boundLaunchers.delete(session);
       const ending = retired.filter(([session]) => !hostSessionLaunchers.delete(session));
-      yield* forgetHolds(retired.map(([session]) => session));
+      yield* releaseHolds(retired.map(([session]) => session));
       const release = launchers.release;
       if (release)
         yield* Effect.forEach(ending, ([, launcher]) => release(launcher), {
@@ -504,7 +518,7 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
             if (!launcher || hostSessionLaunchers.has(name) || !launchers?.release) return;
             yield* launchers.release(launcher);
             boundLaunchers.delete(name);
-            yield* forgetHolds([name]);
+            yield* releaseHolds([name]);
           }),
         { discard: true },
       ),
@@ -550,6 +564,7 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
           if (isArgentLauncher(launcher) === (driver === "argent")) continue;
           yield* release(launcher);
           boundLaunchers.delete(name);
+          yield* releaseHolds([name]);
         }
       }),
     );
@@ -1288,6 +1303,7 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
                 session.deviceId,
               ).pipe(Effect.provideService(Digest.Digest, digest));
               yield* ready.releaseAgentSession(name, session.deviceId);
+              yield* forgetHolds([name]);
             }
           }
           if (input.shutdown) yield* releaseLaunchers(ending);
@@ -1430,6 +1446,7 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
             Effect.provideService(Digest.Digest, digest),
           );
           yield* ready.releaseAgentSession(name, claim.deviceId);
+          yield* forgetHolds([name]);
         }
         yield* publish((current) => ({
           ...current,
@@ -1664,35 +1681,40 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
             const previous = boundLaunchers.get(session);
             boundLaunchers.set(session, launcher);
             // The driver changed since the session was bound; end the other driver's claim.
-            if (previous && previous !== launcher && launchers.release)
-              yield* launchers.release(previous);
+            if (previous && previous !== launcher) {
+              if (launchers.release) yield* launchers.release(previous);
+              yield* releaseHolds([session]);
+            }
             return Option.some(launcher);
           }),
         );
       }),
       agentClaim: Effect.fn("DeviceService.agentClaim")(function* (target, claimant) {
-        const claim = (yield* currentReadiness(target.hostId))?.claimAgentSession;
+        const ready = yield* currentReadiness(target.hostId);
+        const claim = ready?.claimAgentSession;
         if (!claim) return null;
         const session = yield* agentDeviceSession(
           target.threadId,
           target.hostId,
           target.deviceId,
         ).pipe(Effect.provideService(Digest.Digest, digest));
-        // Under the launcher lock, so a session that retires meanwhile cannot keep a claim.
-        return yield* launcherLock.withPermit(
+        const isBound = () => isArgentLauncher(boundLaunchers.get(session) ?? "");
+        if (!isBound()) return null;
+        const previous = argentHolds.get(target.deviceId);
+        const fromParent =
+          previous !== undefined &&
+          previous.session !== session &&
+          previous.threadId === claimant.parentThreadId;
+        const outcome = yield* claim(session, target.deviceId, [
+          ...(yield* ownArgentSessions(target)),
+          ...(fromParent ? [previous.session] : []),
+        ]);
+        const last = lastHolders.get(target.deviceId);
+        // A session that retired during the claim must not keep the device.
+        const stillBound = yield* launcherLock.withPermit(
           Effect.gen(function* () {
-            if (!isArgentLauncher(boundLaunchers.get(session) ?? "")) return null;
-            const previous = argentHolds.get(target.deviceId);
-            const fromParent =
-              previous !== undefined &&
-              previous.session !== session &&
-              previous.threadId === claimant.parentThreadId;
-            const outcome = yield* claim(session, target.deviceId, [
-              ...(yield* ownArgentSessions(target)),
-              ...(fromParent ? [previous.session] : []),
-            ]);
-            const last = lastHolders.get(target.deviceId);
-            if (outcome === "held" && previous?.session !== session) {
+            if (!isBound()) return false;
+            if (outcome === "held" && argentHolds.get(target.deviceId)?.session !== session) {
               argentHolds.set(target.deviceId, {
                 session,
                 threadId: target.threadId,
@@ -1705,17 +1727,23 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
               });
               yield* saveHolds;
             }
-            return {
-              outcome,
-              holder: outcome === "in-use" ? yield* standingHold(target.deviceId) : undefined,
-              previous:
-                outcome === "held" && last && last.threadId !== target.threadId
-                  ? last.thread
-                  : undefined,
-              takenFromParent: outcome === "held" && fromParent,
-            };
+            return true;
           }),
         );
+        if (!stillBound) {
+          if (outcome === "held" && ready.releaseAgentSession)
+            yield* ready.releaseAgentSession(session, target.deviceId).pipe(Effect.ignore);
+          return null;
+        }
+        return {
+          outcome,
+          holder: outcome === "in-use" ? yield* standingHold(target.deviceId) : undefined,
+          previous:
+            outcome === "held" && last && last.threadId !== target.threadId
+              ? last.thread
+              : undefined,
+          takenFromParent: outcome === "held" && fromParent,
+        };
       }),
       argentHolder: standingHold,
       releaseOtherDriverLaunchers,
@@ -1852,16 +1880,6 @@ export const make = Effect.gen(function* () {
   const environment = yield* HostProcess.Environment;
   const devTarball = environment[ARGENT_DEV_TARBALL_ENV] || undefined;
   const argentCli = installCli(ensureArgent(config.baseDir, devTarball), "install Argent");
-  const releaseArgent = (launcher: string) =>
-    recordedArgentClient(config.stateDir).pipe(
-      Effect.flatMap((client) => client.release(path.basename(path.dirname(launcher)))),
-      Effect.provideService(FileSystem.FileSystem, fs),
-      Effect.provideService(Path.Path, path),
-      Effect.tapError((cause) =>
-        Effect.logWarning("Could not release the Argent device claim", { launcher, cause }),
-      ),
-      Effect.ignore,
-    );
   const releaseAgentDevice = (launcher: string) =>
     resolveNodeExecutable("Device automation").pipe(
       Effect.flatMap((node) =>
@@ -1936,7 +1954,7 @@ export const make = Effect.gen(function* () {
     // Best effort: an unreachable host fails fast in the launcher's connection check, and the
     // launcher goes either way. Only a failed or timed-out close can leave the device claimed.
     release: (launcher) =>
-      isArgentLauncher(launcher) ? releaseArgent(launcher) : releaseAgentDevice(launcher),
+      isArgentLauncher(launcher) ? Effect.void : releaseAgentDevice(launcher),
     argentTool: argentToolVersion(config.baseDir, devTarball).pipe(
       Effect.provideService(FileSystem.FileSystem, fs),
       Effect.provideService(Path.Path, path),

@@ -814,7 +814,10 @@ export const make = Effect.fn("LocalDeviceHost.make")(function* () {
     })),
   );
 
-  const argentOperations = (client: ArgentClient) => ({
+  const argentOperations = (
+    client: ArgentClient,
+    releaseAgentDevice: ReturnType<typeof releaseAgentDeviceSession> | undefined,
+  ) => ({
     claimAgentSession: (session: string, deviceId: string, ownSessions: ReadonlyArray<string>) => {
       const claim = client.claim(session, deviceId);
       const releaseFrom = (other: string) => client.release(other, deviceId).pipe(Effect.ignore);
@@ -822,7 +825,10 @@ export const make = Effect.fn("LocalDeviceHost.make")(function* () {
         Effect.filterOrElse(
           (outcome) => outcome !== "in-use" || ownSessions.length === 0,
           () =>
-            Effect.forEach(ownSessions, releaseFrom, { discard: true }).pipe(Effect.andThen(claim)),
+            Effect.forEach(ownSessions, releaseFrom, {
+              concurrency: "unbounded",
+              discard: true,
+            }).pipe(Effect.andThen(claim)),
         ),
         Effect.catch((cause) =>
           Effect.logWarning("Could not claim the device for Argent", { deviceId, cause }).pipe(
@@ -833,6 +839,15 @@ export const make = Effect.fn("LocalDeviceHost.make")(function* () {
     },
     agentHolder: (deviceId: string) =>
       client.heldBy(deviceId).pipe(Effect.orElseSucceed(() => undefined)),
+    releaseAgentSession: (session: string, deviceId: string) =>
+      client.release(session, deviceId).pipe(
+        Effect.timeout(Duration.seconds(5)),
+        Effect.tapError((cause) =>
+          Effect.logWarning("Could not release the Argent device claim", { deviceId, cause }),
+        ),
+        Effect.ignore,
+        Effect.andThen(releaseAgentDevice?.(session) ?? Effect.void),
+      ),
   });
 
   // The server may predate this process (an earlier server crashed or ran another pin), so stop
@@ -1157,7 +1172,14 @@ export const make = Effect.fn("LocalDeviceHost.make")(function* () {
     ...(running.agentDevice
       ? { releaseAgentSession: releaseAgentDeviceSession(httpClient, running.agentDevice) }
       : {}),
-    ...(running.argent ? argentOperations(running.argent.client) : {}),
+    ...(running.argent
+      ? argentOperations(
+          running.argent.client,
+          running.agentDevice
+            ? releaseAgentDeviceSession(httpClient, running.agentDevice)
+            : undefined,
+        )
+      : {}),
   });
 
   const current: DeviceHost.DeviceHost["Service"]["current"] = Ref.get(runningRef).pipe(

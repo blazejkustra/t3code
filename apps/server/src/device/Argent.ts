@@ -2,7 +2,6 @@ import * as NodeModule from "node:module";
 import * as NodeOS from "node:os";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
-import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
@@ -325,20 +324,3 @@ export const makeArgentClient = Effect.fn("Argent.makeClient")(function* (input:
   };
 });
 export type ArgentClient = Effect.Success<ReturnType<typeof makeArgentClient>>;
-
-/** A client for the Argent server T3 Code recorded in `stateDir`, from the install that started it. */
-export const recordedArgentClient = Effect.fn("Argent.recordedClient")(function* (
-  stateDir: string,
-) {
-  const fs = yield* FileSystem.FileSystem;
-  const path = yield* Path.Path;
-  const server = yield* fs
-    .readFileString(argentServerFile(path, stateDir))
-    .pipe(Effect.flatMap(decodeArgentServerFile));
-  return yield* makeArgentClient({
-    entryPath: server.entryPath,
-    homeDir: argentHomeDir(path, stateDir),
-    toolsUrl: server.url,
-    authToken: server.token,
-  });
-});

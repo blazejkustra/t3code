@@ -2230,10 +2230,12 @@ describe("Argent driver", () => {
   const argentService = Effect.gen(function* () {
     const deviceId = DeviceId.make("ARGENT-UDID");
     let holder: string | undefined;
+    let beforeClaim: Effect.Effect<void> = Effect.void;
     const drivers: Array<string | undefined> = [];
     const claims: Array<[string, string]> = [];
     const bound: Array<string | undefined> = [];
     const released: Array<string> = [];
+    const hostReleases: Array<[string, string]> = [];
     const recorded: Array<Record<string, unknown>> = [];
     const ready: DeviceHost.DeviceHostReady = {
       nodePath: process.execPath,
@@ -2260,14 +2262,23 @@ describe("Argent driver", () => {
       run: () => Effect.succeed({ code: 0, stdout: "", stderr: "" }),
       helpers: { serveSimAxSettings: null, serveSimCli: null },
       claimAgentSession: (session, device, releasable) =>
-        Effect.sync(() => {
-          claims.push([session, device]);
-          if (holder !== undefined && holder !== session && !releasable.includes(holder))
-            return "in-use" as const;
-          holder = session;
-          return "held" as const;
-        }),
+        Effect.suspend(() => beforeClaim).pipe(
+          Effect.andThen(
+            Effect.sync(() => {
+              claims.push([session, device]);
+              if (holder !== undefined && holder !== session && !releasable.includes(holder))
+                return "in-use" as const;
+              holder = session;
+              return "held" as const;
+            }),
+          ),
+        ),
       agentHolder: () => Effect.sync(() => holder),
+      releaseAgentSession: (session, device) =>
+        Effect.sync(() => {
+          hostReleases.push([session, device]);
+          if (holder === session) holder = undefined;
+        }),
     };
     const host: DeviceHost.DeviceHost["Service"] = {
       id: LOCAL_DEVICE_HOST_ID,
@@ -2311,11 +2322,7 @@ describe("Argent driver", () => {
             return `/targets/${session}/${driver ?? "agent-device"}`;
           }),
         prune: () => Effect.void,
-        release: (launcher) =>
-          Effect.sync(() => {
-            released.push(launcher);
-            if (launcher.includes(holder ?? "-")) holder = undefined;
-          }),
+        release: (launcher) => Effect.sync(() => void released.push(launcher)),
         recordHolds: (holds) => Effect.sync(() => void recorded.push(holds)),
       },
     ).pipe(Effect.provide(NodeCrypto.layer));
@@ -2327,7 +2334,20 @@ describe("Argent driver", () => {
         yield* service.agentLauncher({ ...target, targetArgs: [], driver: "argent" });
         return target;
       });
-    return { service, deviceId, drivers, claims, bound, released, recorded, openFor };
+    return {
+      service,
+      deviceId,
+      drivers,
+      claims,
+      bound,
+      released,
+      hostReleases,
+      recorded,
+      openFor,
+      pauseClaims: (pause: Effect.Effect<void>) => {
+        beforeClaim = pause;
+      },
+    };
   });
 
   const argentSettings = ServerSettings.layerTest({
@@ -2338,7 +2358,8 @@ describe("Argent driver", () => {
 
   it.effect("holds the device for a bound session and releases each driver's launcher once", () =>
     Effect.gen(function* () {
-      const { service, deviceId, drivers, claims, bound, released } = yield* argentService;
+      const { service, deviceId, drivers, claims, bound, released, hostReleases } =
+        yield* argentService;
       const threadId = ThreadId.make("thread-argent");
       const target = { threadId, hostId: LOCAL_DEVICE_HOST_ID, deviceId };
       yield* service.open({ threadId, deviceId, platform: "ios" });
@@ -2357,6 +2378,7 @@ describe("Argent driver", () => {
       expect(released).toEqual([]);
       yield* service.agentLauncher({ ...target, targetArgs: [] });
       expect(released).toEqual([`/targets/${agent.session}/argent`]);
+      expect(hostReleases).toEqual([[agent.session, deviceId]]);
       expect(yield* service.agentClaim(target, claimant)).toBeNull();
       yield* service.close({ threadId, deviceId });
       expect(bound).toEqual(["argent", "argent", undefined]);
@@ -2391,6 +2413,32 @@ describe("Argent driver", () => {
       expect(refused).toMatchObject({ outcome: "in-use", holder: { thread: child.thread } });
       expect(recorded.at(-1)?.[deviceId]).toMatchObject({ thread: child.thread });
       expect((yield* service.argentHolder(deviceId))?.threadId).toBe(childTarget.threadId);
+    }).pipe(Effect.provide(argentSettings), Effect.scoped),
+  );
+
+  it.effect("lets other threads close while a claim waits on Argent", () =>
+    Effect.gen(function* () {
+      const claiming = yield* Deferred.make<void>();
+      const unblock = yield* Deferred.make<void>();
+      const { service, deviceId, hostReleases, recorded, openFor, pauseClaims } =
+        yield* argentService;
+      pauseClaims(
+        Deferred.succeed(claiming, undefined).pipe(Effect.andThen(Deferred.await(unblock))),
+      );
+      const waiting = yield* openFor(ThreadId.make("thread-waiting"));
+      const { session } = yield* service.agentTarget(waiting);
+      const other = yield* openFor(ThreadId.make("thread-other"));
+      const claim = yield* Effect.forkChild(
+        service.agentClaim(waiting, { thread: "'Waiting' (thread-waiting)", parentThreadId: null }),
+      );
+      yield* Deferred.await(claiming);
+      yield* service.close(other);
+      yield* service.close(waiting);
+      yield* Deferred.succeed(unblock, undefined);
+      expect(yield* Fiber.join(claim)).toBeNull();
+      expect(hostReleases.at(-1)).toEqual([session, deviceId]);
+      expect(recorded).toEqual([]);
+      expect(yield* service.argentHolder(deviceId)).toBeUndefined();
     }).pipe(Effect.provide(argentSettings), Effect.scoped),
   );
 });
