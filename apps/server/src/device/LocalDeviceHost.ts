@@ -889,6 +889,8 @@ export const make = Effect.fn("LocalDeviceHost.make")(function* () {
     )
       return running.argent;
     yield* onPhase("starting");
+    // A restart gives the server a new URL and token, so other threads' launchers fail until they
+    // call device_open again. A hung server is restarted on purpose rather than kept.
     yield* stopArgentServer;
     yield* fs
       .makeDirectory(argentHome, { recursive: true, mode: 0o700 })
