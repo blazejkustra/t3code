@@ -2263,9 +2263,10 @@ describe("Argent driver", () => {
         Effect.suspend(() => beforeClaim).pipe(
           Effect.andThen(
             Effect.sync(() => {
-              if (holder !== undefined && holder !== session) return "in-use" as const;
+              if (holder !== undefined && holder !== session)
+                return { status: "in-use" as const, message: `Device is held by ${holder}.` };
               holder = session;
-              return "held" as const;
+              return { status: "held" as const };
             }),
           ),
         ),
@@ -2344,10 +2345,10 @@ describe("Argent driver", () => {
       const first = yield* openFor(ThreadId.make("thread-first"));
       expect(first.agent).toMatchObject({ args: [], agentDeviceId: null });
       expect(first.agent.argent?.driver).toBe("argent");
-      expect(yield* service.agentClaim(first.target)).toBe("held");
+      expect(yield* service.agentClaim(first.target)).toEqual({ status: "held" });
       expect(holder()).toBe(first.agent.session);
       const second = yield* openFor(ThreadId.make("thread-second"));
-      expect(yield* service.agentClaim(second.target)).toBe("in-use");
+      expect(yield* service.agentClaim(second.target)).toMatchObject({ status: "in-use" });
       yield* service.close({ threadId: first.target.threadId, deviceId });
       expect(holder()).toBeUndefined();
       // A session without a bound launcher has no command to drive the device with.

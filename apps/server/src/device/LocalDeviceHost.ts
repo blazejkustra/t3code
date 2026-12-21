@@ -41,6 +41,7 @@ import * as ProcessRunner from "../processRunner.ts";
 import { releaseAgentDeviceSession } from "./AgentDeviceTarget.ts";
 import {
   ARGENT_ENVIRONMENT,
+  type ArgentClaimOutcome,
   type ArgentClient,
   argentHomeDir,
   decodeArgentServerStart,
@@ -817,7 +818,7 @@ export const make = Effect.fn("LocalDeviceHost.make")(function* () {
         .pipe(
           Effect.catch((cause) =>
             Effect.logWarning("Could not claim the device for Argent", { deviceId, cause }).pipe(
-              Effect.as("failed" as const),
+              Effect.as<ArgentClaimOutcome>({ status: "failed" }),
             ),
           ),
         ),

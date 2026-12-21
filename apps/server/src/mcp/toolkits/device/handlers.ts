@@ -111,19 +111,22 @@ function argentClaimNote(
   holders: ReadonlyArray<string>,
   executable: string,
 ): string | null {
-  switch (outcome) {
+  if (outcome === null) return null;
+  switch (outcome.status) {
     case "held":
       return `This thread holds the device: other threads' commands on it fail until you run ${executable} release-device or device_close, or until this thread is idle when another thread calls device_open. Argent drops a hold after ${ARGENT_HOLD_IDLE_MINUTES} min without a command. Run ${executable} release-device before delegating work on this device to another thread.`;
     case "in-use":
       return [
-        "Another Argent session holds this device.",
-        ...(holders.length > 0 ? [`Threads with it open: ${holders.join(", ")}.`] : []),
-        `Call device_open again once that thread is idle, run ${executable} claim-device --hold --waitSeconds 90 to wait for it, or open another device from device_list.`,
+        outcome.message,
+        ...(holders.length > 0
+          ? [
+              `Threads with it open: ${holders.join(", ")}. Call device_open again once that thread is idle.`,
+            ]
+          : []),
+        `Run ${executable} claim-device --hold --waitSeconds 90 to wait for it, or open another device from device_list.`,
       ].join(" ");
     case "failed":
       return `T3 Code could not hold this device for this thread. Run ${executable} claim-device --hold before driving it.`;
-    default:
-      return null;
   }
 }
 

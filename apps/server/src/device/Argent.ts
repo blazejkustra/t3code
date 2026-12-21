@@ -112,14 +112,21 @@ export const bindArgentLauncher = Effect.fn("Argent.bindLauncher")(function* (in
   });
 });
 
-export type ArgentClaimOutcome = "held" | "in-use" | "failed";
+export type ArgentClaimOutcome =
+  | { readonly status: "held" | "failed" }
+  /** `message` is Argent's: who holds the device and when the hold lapses. */
+  | { readonly status: "in-use"; readonly message: string };
 
 export class ArgentSdkError extends Schema.TaggedError<ArgentSdkError>()("ArgentSdkError", {
   operation: Schema.String,
   /** The `ArgentToolError` code, when the tool-server sent one. */
   code: Schema.optional(Schema.String),
   cause: Schema.Defect(),
-}) {}
+}) {
+  override get message(): string {
+    return this.cause instanceof Error ? this.cause.message : String(this.cause);
+  }
+}
 
 /** The part of Argent's SDK, `@swmansion/argent/client`, that T3 Code calls. */
 interface ArgentSdk {
@@ -180,10 +187,11 @@ export const makeArgentClient = Effect.fn("Argent.makeClient")(function* (input:
     ),
     claim: (session: string, udid: string) =>
       call("claim-device", session, { udid, hold: true }).pipe(
-        Effect.as<ArgentClaimOutcome>("held"),
+        Effect.as<ArgentClaimOutcome>({ status: "held" }),
         Effect.catchIf(
           (error) => error._tag === "ArgentSdkError" && error.code === "DEVICE_IN_USE",
-          () => Effect.succeed<ArgentClaimOutcome>("in-use"),
+          (error) =>
+            Effect.succeed<ArgentClaimOutcome>({ status: "in-use", message: error.message }),
         ),
       ),
     release: (session: string, udid: string) => call("release-device", session, { udid }),
