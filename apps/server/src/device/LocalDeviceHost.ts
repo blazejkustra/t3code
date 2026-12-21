@@ -836,16 +836,27 @@ export const make = Effect.fn("LocalDeviceHost.make")(function* () {
   const stopArgentServer = Effect.gen(function* () {
     if (!(yield* fs.exists(argentHome))) return;
     const entries = yield* installedArgentEntries(config.baseDir);
+    const env = yield* argentEnvironment;
+    const nodePath = yield* resolveNodeExecutable("Local device support", env).pipe(
+      Effect.provideService(HostProcess.Platform, hostPlatform),
+    );
     yield* Effect.forEach(
       entries,
       (entryPath) =>
-        makeArgentClient({ entryPath, homeDir: argentHome }).pipe(
-          Effect.flatMap((client) => client.stop),
-          Effect.tapError((cause) =>
-            Effect.logWarning("Could not stop the Argent server", { entryPath, cause }),
+        runner
+          .run({
+            command: nodePath,
+            args: [entryPath, "server", "stop"],
+            env,
+            timeout: Duration.seconds(15),
+            timeoutBehavior: "timedOutResult",
+          })
+          .pipe(
+            Effect.tapError((cause) =>
+              Effect.logWarning("Could not stop the Argent server", { entryPath, cause }),
+            ),
+            Effect.ignore,
           ),
-          Effect.ignore,
-        ),
       { discard: true },
     );
   }).pipe(

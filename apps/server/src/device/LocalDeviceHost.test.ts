@@ -46,7 +46,6 @@ exports.ArgentToolError = class extends Error {};
 exports.createArgentClient = (options) => ({
   listTools: async () => calls.push(["listTools", options.toolsUrl]),
   callTool: async (name, args, { session }) => calls.push([name, session, args]),
-  stopServer: async () => calls.push(["stopServer", options.homeDir]),
 });
 `;
 
@@ -158,8 +157,10 @@ const agentFixture = Effect.fn("agentFixture")(function* (
         runs.push(input);
         return input.args.includes("devices")
           ? startup(stateDir)
-          : input.args.includes("server")
-            ? argentStart
+          : input.args[1] === "server"
+            ? input.args[2] === "start"
+              ? argentStart
+              : Effect.succeed(processOutput(0))
             : input.args.includes("daemon")
               ? Deferred.succeed(daemonStopRequested, input.args).pipe(Effect.as(processOutput(0)))
               : Effect.succeed(
@@ -365,22 +366,28 @@ describe("AgentDevice startup", () => {
 
 describe("Argent server", () => {
   const argentHome = (baseDir: string) => `${baseDir}/userdata/device/argent`;
+  const argentRuns = (runs: ReadonlyArray<ProcessRunner.ProcessRunInput>, command: string) =>
+    runs.filter((run) => run.args[1] === "server" && run.args[2] === command);
 
   it.effect("starts one server, releases claims through it alone, and stops it on quit", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
-      const { host, baseDir, runs } = yield* agentFixture((stateDir) =>
-        fs
-          .writeFileString(
-            `${stateDir}/daemon.json`,
-            JSON.stringify({ httpPort: 12345, token: "test-token" }),
-          )
-          .pipe(Effect.orDie, Effect.as(processOutput(0))),
+      const { host, baseDir, runs } = yield* agentFixture(
+        (stateDir) =>
+          fs
+            .writeFileString(
+              `${stateDir}/daemon.json`,
+              JSON.stringify({ httpPort: 12345, token: "test-token" }),
+            )
+            .pipe(Effect.orDie, Effect.as(processOutput(0))),
+        processOutput(0),
+        undefined,
+        { PATH: "", ARGENT_CLOUD_URL: "https://cloud.example" },
       );
       yield* host.ensureAgentReady(() => Effect.void);
       const ready = yield* host.ensureAgentReady(() => Effect.void, "argent");
       yield* host.ensureAgentReady(() => Effect.void, "argent");
-      const starts = runs.filter((run) => run.args.includes("server"));
+      const starts = argentRuns(runs, "start");
       expect(starts).toHaveLength(1);
       expect(starts[0]?.env).toMatchObject({
         ARGENT_HOME_DIR: argentHome(baseDir),
@@ -391,30 +398,30 @@ describe("Argent server", () => {
       yield* (yield* host.current)!.releaseAgentSession!("t3-a", "UDID-1");
       expect(argentCalls).toContainEqual(["release-device", "t3-a", { udid: "UDID-1" }]);
       yield* host.stop;
-      expect(argentCalls.at(-1)).toEqual(["stopServer", argentHome(baseDir)]);
+      const stops = argentRuns(runs, "stop");
+      expect(stops).toHaveLength(1);
+      expect(stops[0]?.env).toMatchObject({
+        ARGENT_HOME_DIR: argentHome(baseDir),
+        ARGENT_CLOUD_URL: "",
+      });
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
   it.effect("stops a server through every Argent install, an older pin's included", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
-      const { host, baseDir } = yield* agentFixture(() => Effect.succeed(processOutput(0)));
+      const { host, baseDir, runs } = yield* agentFixture(() => Effect.succeed(processOutput(0)));
       const older = `${baseDir}/tools/@swmansion/argent/0.38.0`;
-      const olderDist = `${older}/node_modules/@swmansion/argent/dist`;
-      yield* fs.makeDirectory(olderDist, { recursive: true });
-      yield* fs.writeFileString(`${olderDist}/cli.js`, "");
-      yield* fs.writeFileString(
-        `${olderDist}/client.js`,
-        FAKE_ARGENT_SDK.replace('"stopServer"', '"stopServer 0.38.0"'),
-      );
+      const olderCli = `${older}/node_modules/@swmansion/argent/dist/cli.js`;
+      yield* fs.makeDirectory(`${older}/node_modules/@swmansion/argent/dist`, { recursive: true });
+      yield* fs.writeFileString(olderCli, "");
       yield* fs.writeFileString(`${older}/.install-complete`, "0.38.0");
       yield* fs.makeDirectory(argentHome(baseDir), { recursive: true });
       yield* host.stop;
-      expect(argentCalls).toHaveLength(2);
-      expect(argentCalls).toEqual(
+      expect(argentRuns(runs, "stop").map((run) => run.args[0])).toEqual(
         expect.arrayContaining([
-          ["stopServer", argentHome(baseDir)],
-          ["stopServer 0.38.0", argentHome(baseDir)],
+          olderCli,
+          `${baseDir}/tools/@swmansion/argent/${DEVICE_TOOL_VERSIONS["@swmansion/argent"]}/node_modules/@swmansion/argent/dist/cli.js`,
         ]),
       );
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
@@ -425,7 +432,7 @@ describe("Argent server", () => {
       const startRequested = yield* Deferred.make<void>();
       const finishStart = yield* Deferred.make<void>();
       let startFinished = false;
-      const { host, baseDir } = yield* agentFixture(
+      const { host, runs } = yield* agentFixture(
         () => Effect.succeed(processOutput(0)),
         processOutput(0),
         undefined,
@@ -445,7 +452,7 @@ describe("Argent server", () => {
       yield* Fiber.await(starting);
       expect(startFinished).toBe(true);
       yield* host.stop;
-      expect(argentCalls).toEqual([["stopServer", argentHome(baseDir)]]);
+      expect(argentRuns(runs, "stop")).toHaveLength(1);
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 });

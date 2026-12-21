@@ -13,10 +13,18 @@ export const argentHomeDir = (path: Path.Path, stateDir: string) =>
 /** Argent's default for how long a hold lasts without a command. */
 export const ARGENT_HOLD_IDLE_MINUTES = 60;
 
-/** Set for every Argent process T3 Code starts. */
+/**
+ * Set for every Argent process T3 Code starts. The cloud variables are emptied because
+ * `server start` records its server without a cloud profile, and with any of them set
+ * `server stop` looks under one and misses it. Argent reads an empty value as unset.
+ */
 export const ARGENT_ENVIRONMENT = {
   ARGENT_DISABLE_UPDATE_CHECK: "1",
   ARGENT_TELEMETRY: "0",
+  ARGENT_CLOUD_URL: "",
+  ARGENT_CLOUD_API_KEY: "",
+  ARGENT_CLOUD_SESSION: "",
+  SIM_REMOTE_SESSION: "",
 } as const;
 
 /** The line `argent server start --json` prints once the server listens. */
@@ -126,22 +134,18 @@ interface ArgentSdk {
       args: Record<string, unknown>,
       options: { readonly session: string; readonly signal: AbortSignal },
     ) => Promise<unknown>;
-    readonly stopServer: () => Promise<boolean>;
   };
   readonly ArgentToolError: abstract new (...args: never) => Error & { readonly code?: string };
 }
 
 const requireInstalled = NodeModule.createRequire(import.meta.url);
 
-/**
- * Argent's SDK from the install at `entryPath`, for the server in `homeDir`. Without `toolsUrl`,
- * only `stop` is safe: any other call starts a server of the SDK's own.
- */
+/** Argent's SDK from the install at `entryPath`, for the server at `toolsUrl`. */
 export const makeArgentClient = Effect.fn("Argent.makeClient")(function* (input: {
   readonly entryPath: string;
   readonly homeDir: string;
-  readonly toolsUrl?: string;
-  readonly authToken?: string;
+  readonly toolsUrl: string;
+  readonly authToken: string;
 }) {
   const path = yield* Path.Path;
   const { sdk, client } = yield* Effect.try({
@@ -183,9 +187,6 @@ export const makeArgentClient = Effect.fn("Argent.makeClient")(function* (input:
         ),
       ),
     release: (session: string, udid: string) => call("release-device", session, { udid }),
-    stop: attempt("stopServer", () => client.stopServer()).pipe(
-      Effect.timeout(Duration.seconds(15)),
-    ),
   };
 });
 export type ArgentClient = Effect.Success<ReturnType<typeof makeArgentClient>>;
