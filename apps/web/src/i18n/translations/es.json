@@ -17335,7 +17335,7 @@
   "5be9c337d69e3d16": "Acceso de agentes a dispositivos",
   "5ba5723ec375df38": "Los hosts de EAS, Simlock y SSH siempre usan agent-device.",
   "1263c252c02f1a8f": "Las máquinas seleccionadas usan distintos controladores de dispositivos.",
-  "4bb96d3091b5a8d0": "T3 Code descarga Argent (unos 170 MB, incluidos los asistentes nativos propietarios de Software Mansion) la primera vez que activas el acceso de agentes a dispositivos, pulsas Reintentar o un agente abre un dispositivo. Los hosts de EAS, Simlock y SSH siempre usan agent-device.",
+  "335b2de342014e43": "T3 Code descarga Argent (unos 170 MB) la primera vez que activas Los agentes pueden usar dispositivos, pulsas Reintentar o un agente abre un dispositivo. Los hosts de EAS, Simlock y SSH siempre usan agent-device.",
   "759122807f61e3d0": "Controlador de dispositivos",
   "94ef5d5a3b46989b": "Permite que los agentes de este proyecto usen el navegador compartido. Se aplica la próxima vez que se inicie la sesión del agente.",
   "b8769de4131b9f99": "Permite que los agentes usen el navegador compartido. Los proyectos pueden anularlo.",

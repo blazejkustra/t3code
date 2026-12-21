@@ -17247,7 +17247,7 @@
   "5be9c337d69e3d16": "Agenters enhetsåtkomst",
   "5ba5723ec375df38": "EAS-, Simlock- och SSH-värdar använder alltid agent-device.",
   "1263c252c02f1a8f": "De valda datorerna använder olika enhetsdrivrutiner.",
-  "4bb96d3091b5a8d0": "T3 Code laddar ned Argent (cirka 170 MB, inklusive Software Mansions proprietära inbyggda hjälpprogram) första gången du slår på agenters enhetsåtkomst, trycker på Försök igen eller en agent öppnar en enhet. EAS-, Simlock- och SSH-värdar använder alltid agent-device.",
+  "335b2de342014e43": "T3 Code laddar ned Argent (cirka 170 MB) första gången du slår på Agenter kan använda enheter, trycker på Försök igen eller en agent öppnar en enhet. EAS-, Simlock- och SSH-värdar använder alltid agent-device.",
   "759122807f61e3d0": "Enhetsdrivrutin",
   "94ef5d5a3b46989b": "Låt agenter i det här projektet använda den delade webbläsaren. Gäller när agentsessionen startar nästa gång.",
   "b8769de4131b9f99": "Låt agenter använda den delade webbläsaren. Projekt kan åsidosätta det.",
