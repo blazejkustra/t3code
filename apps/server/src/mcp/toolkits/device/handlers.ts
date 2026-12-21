@@ -135,7 +135,7 @@ const ARGENT_COMMANDS = [
   "launch-app --bundleId <bundle-or-package-id>  # restart-app relaunches it",
   "open-url --url <deep-link-url>",
   "describe  # element tree, system dialogs included; each element ends with its tap point @(x,y)",
-  "gesture-tap --x 0.5 --y 0.9  # x and y from the @(x,y) describe printed",
+  "gesture-tap --x 0.5 --y 0.9 --capture  # x and y from describe's @(x,y); --capture prints the settled screen",
   'fill --text "text"  # sets the focused field to this text: tap the field first',
   "settings-permissions --action grant --permission camera --bundleId <id>",
   "screenshot",
@@ -164,6 +164,7 @@ function argentQuickStart(
           `System alerts need Argent's accessibility setup, which it applies when it boots the simulator. If describe says it could not verify pre-boot accessibility settings, run ${executable} boot-device --force once; it restarts the simulator.`,
         ]
       : []),
+    "Wait with await-ui-element instead of sleep, and run steps you know in advance in one run-sequence call. Object flags end in -json: --selector-json, --steps-json.",
     `Tap points go stale when the screen changes: run describe again. If describe says the screen is not ready, run it again. Run ${executable} <tool> --help for flags, and ${executable} tools to list every tool, such as system-settings, keyboard, gesture-swipe and button.`,
     DIRECT_TOOLS_NOTE,
     OWN_COMMAND_NOTE,
