@@ -17104,6 +17104,7 @@
   "5be9c337d69e3d16": "Agent device access",
   "5ba5723ec375df38": "EAS, Simlock and SSH hosts always use agent-device.",
   "1263c252c02f1a8f": "The selected machines use different device drivers.",
+  "ab231b94b02bf2cc": "T3 Code downloads Argent (about 170 MB, including Software Mansion's proprietary native helpers) the first time an agent opens a device. EAS, Simlock and SSH hosts always use agent-device.",
   "759122807f61e3d0": "Device driver",
   "94ef5d5a3b46989b": "Allow agents in this project to use the shared browser. Applies when the agent session next starts.",
   "b8769de4131b9f99": "Allow agents to use the shared browser. Projects can override it.",

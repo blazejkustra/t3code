@@ -17392,6 +17392,7 @@
   "5be9c337d69e3d16": "Accès des agents aux appareils",
   "5ba5723ec375df38": "Les hôtes EAS, Simlock et SSH utilisent toujours agent-device.",
   "1263c252c02f1a8f": "Les machines sélectionnées utilisent des pilotes d’appareils différents.",
+  "ab231b94b02bf2cc": "T3 Code télécharge Argent (environ 170 Mo, y compris les utilitaires natifs propriétaires de Software Mansion) la première fois qu'un agent ouvre un appareil. Les hôtes EAS, Simlock et SSH utilisent toujours agent-device.",
   "759122807f61e3d0": "Pilote d’appareils",
   "94ef5d5a3b46989b": "Autorise les agents de ce projet à utiliser le navigateur partagé. S’applique au prochain démarrage de la session de l’agent.",
   "b8769de4131b9f99": "Autorise les agents à utiliser le navigateur partagé. Les projets peuvent remplacer ce paramètre.",

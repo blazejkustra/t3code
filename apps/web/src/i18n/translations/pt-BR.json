@@ -17343,6 +17343,7 @@
   "5be9c337d69e3d16": "Acesso dos agentes a dispositivos",
   "5ba5723ec375df38": "Hosts EAS, Simlock e SSH sempre usam o agent-device.",
   "1263c252c02f1a8f": "As máquinas selecionadas usam drivers de dispositivo diferentes.",
+  "ab231b94b02bf2cc": "O T3 Code baixa o Argent (cerca de 170 MB, incluindo os auxiliares nativos proprietários da Software Mansion) na primeira vez que um agente abre um dispositivo. Hosts EAS, Simlock e SSH sempre usam o agent-device.",
   "759122807f61e3d0": "Driver de dispositivos",
   "94ef5d5a3b46989b": "Permite que os agentes deste projeto usem o navegador compartilhado. Vale a partir do próximo início da sessão do agente.",
   "b8769de4131b9f99": "Permite que os agentes usem o navegador compartilhado. Os projetos podem substituir isso.",
