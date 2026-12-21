@@ -106,6 +106,15 @@ const OWN_COMMAND_NOTE =
 const BOUND_COMMAND_NOTE =
   "The command is removed when the device closes or T3 Code restarts. If it is missing, call device_open again.";
 
+function sharedDeviceNotes(holders: ReadonlyArray<string>, inUseError: string): Array<string> {
+  if (holders.length === 0) return [];
+  return [
+    holders.length === 1
+      ? `Thread ${holders[0]} also has this device open and may be driving it. If a command fails with ${inUseError}, open another device from device_list or wait for that thread.`
+      : `Threads ${holders.join(", ")} also have this device open and may be driving it. If a command fails with ${inUseError}, open another device from device_list or wait for those threads.`,
+  ];
+}
+
 function argentClaimNote(
   outcome: ArgentClaimOutcome | null,
   holders: ReadonlyArray<string>,
@@ -114,7 +123,10 @@ function argentClaimNote(
   if (outcome === null) return null;
   switch (outcome.status) {
     case "claimed":
-      return `This thread has claimed the device: other sessions' commands on it fail until ${ARGENT_CLAIM_IDLE_SECONDS} s after your last command, or until you run ${executable} release-device or device_close. Run ${executable} release-device before delegating work on this device to another thread.`;
+      return [
+        `This thread has claimed the device: other sessions' commands on it fail until ${ARGENT_CLAIM_IDLE_SECONDS} s after your last command, or until you run ${executable} release-device or device_close. Run ${executable} release-device before delegating work on this device to another thread.`,
+        ...sharedDeviceNotes(holders, `"claimed by Argent session"`),
+      ].join(" ");
     case "in-use":
       return [
         outcome.message,
@@ -479,13 +491,7 @@ const handlers = {
         device,
         agentDevice: { command, targetArgs, session: agent.session },
         quickStart: [
-          ...(holders.length > 0
-            ? [
-                holders.length === 1
-                  ? `Thread ${holders[0]} also has this device open and may be driving it. If a command fails with DEVICE_IN_USE, open another device from device_list or wait for that thread.`
-                  : `Threads ${holders.join(", ")} also have this device open and may be driving it. If a command fails with DEVICE_IN_USE, open another device from device_list or wait for those threads.`,
-              ]
-            : []),
+          ...sharedDeviceNotes(holders, "DEVICE_IN_USE"),
           agentDeviceQuickStart(
             device,
             [],
