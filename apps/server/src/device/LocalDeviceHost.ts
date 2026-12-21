@@ -909,7 +909,7 @@ export const make = Effect.fn("LocalDeviceHost.make")(function* () {
       // The ready line carries the server's token, so only stderr goes into the error.
       return yield* failed("starting Argent")(
         new Error(
-          `argent server start ${result.timedOut ? "timed out" : `exited with ${result.code}`}: ${result.stderr.slice(-500)}`,
+          `argent server start ${result.timedOut ? "timed out" : `exited with ${result.code}`}: ${result.stderr.trim().slice(0, 500)}`,
         ),
       );
     }

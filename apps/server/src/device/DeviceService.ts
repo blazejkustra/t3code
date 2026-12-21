@@ -133,10 +133,14 @@ const sshProbeFailureMessage = (error: DeviceHost.DeviceHostError): string => {
 
 const isToolchainInstallError = Schema.is(DeviceToolchainInstallError);
 
+const ARGENT_STEPS = ["installing Argent", "starting Argent", "loading Argent's SDK"];
+
 const actionableHostFailure = (error: DeviceHost.DeviceHostError): string | undefined => {
   if (error.step === "probe") return sshProbeFailureMessage(error);
   if (isToolchainInstallError(error.cause) && error.cause.reason === "npm_not_found")
     return error.cause.message;
+  if (ARGENT_STEPS.includes(error.step) && error.cause instanceof Error)
+    return `Device support failed during ${error.step}: ${error.cause.message}`;
   return undefined;
 };
 
