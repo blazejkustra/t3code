@@ -134,6 +134,14 @@
     {
       "bundles": ["device-tools"],
       "includeInBundles": ["mobile", "web"],
+      "license": "Proprietary",
+      "name": "argent-cloud",
+      "sourceUrl": "https://docs.swmansion.com/argent/docs/cloud/",
+      "noticeFile": "third-party-licenses/argent-cloud.txt"
+    },
+    {
+      "bundles": ["device-tools"],
+      "includeInBundles": ["mobile", "web"],
       "license": "MIT AND Apache-2.0 AND BSD-3-Clause",
       "name": "expo-device-hub",
       "sourceUrl": "https://github.com/expo/expo-device-hub",
