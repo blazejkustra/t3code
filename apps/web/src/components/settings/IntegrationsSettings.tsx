@@ -1131,7 +1131,7 @@ function DeviceDriverSetting() {
         mixed
           ? gt`The selected machines use different device drivers.`
           : settings.deviceAgentDriver === "argent"
-            ? gt`T3 Code downloads Argent (about 170 MB, including Software Mansion's proprietary native helpers) the first time an agent opens a device. EAS, Simlock and SSH hosts always use agent-device.`
+            ? gt`T3 Code downloads Argent (about 170 MB, including Software Mansion's proprietary native helpers) the first time you turn on Agent device access, press Retry, or an agent opens a device. EAS, Simlock and SSH hosts always use agent-device.`
             : gt`EAS, Simlock and SSH hosts always use agent-device.`
       }
       control={

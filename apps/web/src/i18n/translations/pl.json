@@ -18769,7 +18769,7 @@
   "5be9c337d69e3d16": "Dostęp agenta do urządzeń",
   "5ba5723ec375df38": "Hosty EAS, Simlock i SSH zawsze używają agent-device.",
   "1263c252c02f1a8f": "Wybrane komputery używają różnych sterowników urządzeń.",
-  "ab231b94b02bf2cc": "T3 Code pobiera Argent (około 170 MB, w tym zastrzeżone natywne narzędzia pomocnicze Software Mansion), gdy agent po raz pierwszy otwiera urządzenie. Hosty EAS, Simlock i SSH zawsze używają agent-device.",
+  "4bb96d3091b5a8d0": "T3 Code pobiera Argent (około 170 MB, w tym zastrzeżone natywne narzędzia pomocnicze Software Mansion), gdy po raz pierwszy włączysz dostęp agenta do urządzeń, klikniesz Ponów lub agent otworzy urządzenie. Hosty EAS, Simlock i SSH zawsze używają agent-device.",
   "759122807f61e3d0": "Sterownik urządzeń",
   "94ef5d5a3b46989b": "Pozwól agentom w tym projekcie korzystać z udostępnionej przeglądarki. Stosowane od następnego startu sesji agenta.",
   "b8769de4131b9f99": "Pozwól agentom korzystać z udostępnionej przeglądarki. Projekty mogą to nadpisać.",

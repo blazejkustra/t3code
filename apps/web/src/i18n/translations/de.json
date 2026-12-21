@@ -17395,7 +17395,7 @@
   "5be9c337d69e3d16": "Gerätezugriff für Agenten",
   "5ba5723ec375df38": "EAS-, Simlock- und SSH-Hosts verwenden immer agent-device.",
   "1263c252c02f1a8f": "Die ausgewählten Rechner verwenden unterschiedliche Gerätetreiber.",
-  "ab231b94b02bf2cc": "T3 Code lädt Argent (etwa 170 MB, einschließlich der proprietären nativen Hilfsprogramme von Software Mansion) herunter, wenn ein Agent zum ersten Mal ein Gerät öffnet. EAS-, Simlock- und SSH-Hosts verwenden immer agent-device.",
+  "4bb96d3091b5a8d0": "T3 Code lädt Argent (etwa 170 MB, einschließlich der proprietären nativen Hilfsprogramme von Software Mansion) herunter, wenn Sie zum ersten Mal den Gerätezugriff für Agenten einschalten, auf Wiederholen klicken oder ein Agent ein Gerät öffnet. EAS-, Simlock- und SSH-Hosts verwenden immer agent-device.",
   "759122807f61e3d0": "Gerätetreiber",
   "94ef5d5a3b46989b": "Agenten in diesem Projekt den gemeinsamen Browser nutzen lassen. Gilt ab dem nächsten Start der Agentensitzung.",
   "b8769de4131b9f99": "Agenten den gemeinsamen Browser nutzen lassen. Projekte können das überschreiben.",
