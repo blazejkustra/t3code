@@ -92,6 +92,17 @@ const AgentDeviceDaemonFile = Schema.Struct({
 const decodeDaemonFile = Schema.decodeUnknownEffect(Schema.fromJsonString(AgentDeviceDaemonFile));
 const ARGENT_START_TIMEOUT_MS = 60_000;
 
+const argentStartFailure = (stderr: string, logFile: string) => {
+  const reason = stderr
+    .split("\n")
+    .filter((line) => !/^\s+at /.test(line))
+    .join("\n")
+    .replaceAll("argent server start: ", "")
+    .trim()
+    .slice(0, 500);
+  return /tool-server exited/.test(reason) ? `${reason} (the cause is in ${logFile})` : reason;
+};
+
 const decodeAgentDeviceFailure = Schema.decodeUnknownOption(
   Schema.fromJsonString(
     Schema.Struct({
@@ -911,7 +922,7 @@ export const make = Effect.fn("LocalDeviceHost.make")(function* () {
       // The ready line carries the server's token, so only stderr goes into the error.
       return yield* failed("starting Argent")(
         new Error(
-          `argent server start ${result.timedOut ? "timed out" : `exited with ${result.code}`}: ${result.stderr.trim().slice(0, 500)}`,
+          `argent server start ${result.timedOut ? "timed out" : `exited with ${result.code}`}: ${argentStartFailure(result.stderr, path.join(argentHome, "tool-server.log"))}`,
         ),
       );
     }
