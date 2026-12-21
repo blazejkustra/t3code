@@ -29,7 +29,7 @@ When an agent opens a device, it floats over chat by default (disable **Settings
 
 ### Argent
 
-To have agents drive this machine's simulators and emulators with [Argent](https://docs.swmansion.com/argent/) instead of `agent-device`, choose **Argent** in **Settings → Devices → Device driver**. T3 Code installs Argent the first time an agent opens a device. A thread holds the device it opens until it calls `device_close` or sits idle while another thread opens it; until then, other threads are told which thread has it. Argent drops the hold after 60 minutes without a command. While T3 Code holds a device, Argent sessions outside T3 Code, such as Argent in another editor, cannot use it either. EAS, Simlock and SSH hosts always use `agent-device`. Switching the driver ends agents' device sessions on this machine, so agents call `device_open` again.
+To have agents drive this machine's simulators and emulators with [Argent](https://docs.swmansion.com/argent/) instead of `agent-device`, choose **Argent** in **Settings → Devices → Device driver**. The desktop app runs Argent with the Node.js on your `PATH`, so install Node.js 22.18 or newer first. T3 Code installs Argent the first time an agent opens a device. A thread holds the device it opens until it calls `device_close` or sits idle while another thread opens it; until then, other threads are told which thread has it. Argent drops the hold after 60 minutes without a command. While T3 Code holds a device, Argent sessions outside T3 Code, such as Argent in another editor, cannot use it either. EAS, Simlock and SSH hosts always use `agent-device`. Switching the driver ends agents' device sessions on this machine, so agents call `device_open` again.
 
 ## Remote connections
 
