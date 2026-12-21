@@ -1584,7 +1584,7 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
         // Outside the launcher lock, so a slow Argent server never blocks other threads' devices.
         const outcome = yield* ready.claimAgentSession(session, target.deviceId);
         if (yield* launcherLock.withPermit(isBound)) return outcome;
-        if (outcome.status === "held" && ready.releaseAgentSession)
+        if (outcome.status === "claimed" && ready.releaseAgentSession)
           yield* ready.releaseAgentSession(session, target.deviceId).pipe(Effect.ignore);
         return null;
       }),

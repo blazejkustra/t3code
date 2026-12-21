@@ -10,8 +10,8 @@ import { TARGETS_DIR, staleRuntime, writeLauncher } from "./AgentDeviceShim.ts";
 export const argentHomeDir = (path: Path.Path, stateDir: string) =>
   path.join(stateDir, "device", "argent");
 
-/** Argent's default for how long a hold lasts without a command. */
-export const ARGENT_HOLD_IDLE_MINUTES = 60;
+/** How long Argent keeps a session's claim on a device after its last command. */
+export const ARGENT_CLAIM_IDLE_SECONDS = 60;
 
 /**
  * Set for every Argent process T3 Code starts. The cloud variables are emptied because
@@ -113,8 +113,8 @@ export const bindArgentLauncher = Effect.fn("Argent.bindLauncher")(function* (in
 });
 
 export type ArgentClaimOutcome =
-  | { readonly status: "held" | "failed" }
-  /** `message` is Argent's: who holds the device and when the hold lapses. */
+  | { readonly status: "claimed" | "failed" }
+  /** `message` is Argent's: who has the device and when their claim ends. */
   | { readonly status: "in-use"; readonly message: string };
 
 export class ArgentSdkError extends Schema.TaggedError<ArgentSdkError>()("ArgentSdkError", {
@@ -186,8 +186,8 @@ export const makeArgentClient = Effect.fn("Argent.makeClient")(function* (input:
       Effect.orElseSucceed(() => false),
     ),
     claim: (session: string, udid: string) =>
-      call("claim-device", session, { udid, hold: true }).pipe(
-        Effect.as<ArgentClaimOutcome>({ status: "held" }),
+      call("claim-device", session, { udid }).pipe(
+        Effect.as<ArgentClaimOutcome>({ status: "claimed" }),
         Effect.catchIf(
           (error) => error._tag === "ArgentSdkError" && error.code === "DEVICE_IN_USE",
           (error) =>

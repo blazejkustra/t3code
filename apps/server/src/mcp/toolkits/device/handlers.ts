@@ -15,7 +15,7 @@ import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2Pe
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-import { ARGENT_HOLD_IDLE_MINUTES, type ArgentClaimOutcome } from "../../../device/Argent.ts";
+import { ARGENT_CLAIM_IDLE_SECONDS, type ArgentClaimOutcome } from "../../../device/Argent.ts";
 import * as DeviceService from "../../../device/DeviceService.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
 import { threadWorkspaceRoot } from "../../../project/threadWorkspaceRoot.ts";
@@ -113,8 +113,8 @@ function argentClaimNote(
 ): string | null {
   if (outcome === null) return null;
   switch (outcome.status) {
-    case "held":
-      return `This thread holds the device: other threads' commands on it fail until you run ${executable} release-device or device_close, or until this thread is idle when another thread calls device_open. Argent drops a hold after ${ARGENT_HOLD_IDLE_MINUTES} min without a command. Run ${executable} release-device before delegating work on this device to another thread.`;
+    case "claimed":
+      return `This thread has claimed the device: other sessions' commands on it fail until ${ARGENT_CLAIM_IDLE_SECONDS} s after your last command, or until you run ${executable} release-device or device_close. Run ${executable} release-device before delegating work on this device to another thread.`;
     case "in-use":
       return [
         outcome.message,
@@ -123,10 +123,10 @@ function argentClaimNote(
               `Threads with it open: ${holders.join(", ")}. Call device_open again once that thread is idle.`,
             ]
           : []),
-        `Run ${executable} claim-device --hold --waitSeconds 90 to wait for it, or open another device from device_list.`,
+        "In T3 Code, list-devices is device_list.",
       ].join(" ");
     case "failed":
-      return `T3 Code could not hold this device for this thread. Run ${executable} claim-device --hold before driving it.`;
+      return null;
   }
 }
 

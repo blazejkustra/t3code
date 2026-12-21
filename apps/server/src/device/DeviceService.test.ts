@@ -2266,7 +2266,7 @@ describe("Argent driver", () => {
               if (holder !== undefined && holder !== session)
                 return { status: "in-use" as const, message: `Device is held by ${holder}.` };
               holder = session;
-              return { status: "held" as const };
+              return { status: "claimed" as const };
             }),
           ),
         ),
@@ -2339,13 +2339,13 @@ describe("Argent driver", () => {
     deviceAgentDriver: "argent",
   });
 
-  it.effect("holds the device for a bound session and refuses it to another thread", () =>
+  it.effect("claims the device for a bound session and refuses it to another thread", () =>
     Effect.gen(function* () {
       const { service, deviceId, openFor, holder } = yield* argentService;
       const first = yield* openFor(ThreadId.make("thread-first"));
       expect(first.agent).toMatchObject({ args: [], agentDeviceId: null });
       expect(first.agent.argent?.driver).toBe("argent");
-      expect(yield* service.agentClaim(first.target)).toEqual({ status: "held" });
+      expect(yield* service.agentClaim(first.target)).toEqual({ status: "claimed" });
       expect(holder()).toBe(first.agent.session);
       const second = yield* openFor(ThreadId.make("thread-second"));
       expect(yield* service.agentClaim(second.target)).toMatchObject({ status: "in-use" });
